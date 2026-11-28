@@ -79,7 +79,13 @@ async function readVault(file: string): Promise<Vault | null> {
   return all as Vault;
 }
 
-const modified = (file: string) => stat(file).then(s => s.mtimeMs);
+// null: gone. The copy beside the vault goes the moment a save puts it in place,
+// often between reading it and asking its time: that's a finished save, never an
+// error - thrown, it took a hosted organisation's agency down every few minutes.
+const modified = (file: string) => stat(file).then(
+  s => s.mtimeMs,
+  () => null,
+);
 
 async function readAll(): Promise<Vault> {
   let saved: Vault | null = null;
@@ -96,7 +102,13 @@ async function readAll(): Promise<Vault> {
     // Newer than the vault, or the vault is half written (a copy that stopped part way).
     if (!saved && !unreadable) return pending;
     if (unreadable instanceof SyntaxError) return pending;
-    if (saved && (await modified(TMP)) >= (await modified(VAULT))) return pending;
+    if (saved) {
+      const copyAt = await modified(TMP);
+      // Put in the vault's place just now: the vault has it (or newer).
+      if (copyAt === null) return (await readVault(VAULT).catch(() => null)) ?? pending;
+      const vaultAt = await modified(VAULT);
+      if (vaultAt === null || copyAt >= vaultAt) return pending;
+    }
   }
   if (unreadable) throw unreadable;
   return saved ?? {};

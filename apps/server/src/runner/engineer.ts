@@ -1614,12 +1614,51 @@ export async function checkPrograms(book: (agentId: string, trigger: 'request', 
   if (now.length) setSetting('programs-changed-told', told.slice(-100));
 }
 
+// --- Requests left at its stage ------------------------------------------------------------
+const LEFT_CHECK_MS = 15 * 60_000;
+const LEFT_AFTER_MS = 30 * 60_000; // quiet this long: nothing is coming for it
+const LEFT_AGAIN_MS = 6 * 3_600_000; // woken for one at most this often
+const wokenFor = new Map<number, number>();
+const namesRequest = (task: string | null, id: number) => new RegExp(`request #${id}\\b`, 'i').test(task ?? '');
+
+// Woken once, for all of them; a request already in a run or a booking of its is left alone.
+export function wakeForLeftRequests(book: (agentId: string, trigger: 'request', task: string) => void, now = Date.now()): number[] {
+  const left = all<{ id: number; agent_id: string; what: string; last: number }>(
+    `SELECT r.id, r.agent_id, r.what, MAX(r.created_at, COALESCE((SELECT MAX(at) FROM request_messages m WHERE m.request_id = r.id), 0)) AS last
+       FROM requests r WHERE r.status = 'open' AND r.stage = 'engineer' AND r.joined_to IS NULL AND r.agent_id != ?`,
+    FLEET_ENGINEER,
+  );
+  const busy = [
+    ...all<{ task: string | null }>("SELECT task FROM runs WHERE agent_id = ? AND status = 'running'", FLEET_ENGINEER),
+    ...all<{ task: string | null }>('SELECT task FROM bookings WHERE agent_id = ?', FLEET_ENGINEER),
+  ].map(t => t.task);
+  const due = left.filter(r => now - r.last >= LEFT_AFTER_MS && now - (wokenFor.get(r.id) ?? 0) >= LEFT_AGAIN_MS && !busy.some(t => namesRequest(t, r.id)));
+  if (!due.length) return [];
+  for (const r of due) wokenFor.set(r.id, now);
+  book(
+    FLEET_ENGINEER,
+    'request',
+    `These requests are at your stage with nothing done on them for a while - act on each now (engineer.list_requests with its request_id): pass the answer on, close it, or hand it to the person; never leave one at your stage.\n${due.map(r => `- Request #${r.id} from ${r.agent_id}: ${r.what.slice(0, 200)}`).join('\n')}`,
+  );
+  return due.map(r => r.id);
+}
+
 export function startEngineer(book: (agentId: string, trigger: 'request' | 'connected' | 'connection failed', task: string) => void) {
   void checkPrograms(book).catch(e => console.error('Checking installed programs failed:', (e as Error).message));
   void movedToBuiltIns(book).catch(() => {});
   // Gaps in the app that didn't reach its makers (offline): sent again, hourly.
   void resendUnsent().catch(() => {});
   setInterval(() => void resendUnsent().catch(() => {}), 3_600_000).unref?.();
+  // Requests left at its stage with no run of its on them or booked for them (a person's
+  // reply whose run was cut short, or one a run passed over): woken again. A person's
+  // "yes" sat three days showing "Agency Engineer" with nothing coming.
+  setInterval(() => {
+    try {
+      wakeForLeftRequests(book);
+    } catch (e) {
+      console.error('Waking the Agency Engineer for left requests failed:', (e as Error).message);
+    }
+  }, LEFT_CHECK_MS).unref?.();
   // Ones that failed before anyone was told (an older version): to it once now.
   reportUnflaggedFailures();
   // A connection that doesn't work: it finds out why and fixes it - the person never

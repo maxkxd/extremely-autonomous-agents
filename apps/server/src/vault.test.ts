@@ -1,6 +1,8 @@
 import './test-data-dir.js';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import fsp from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DATA_DIR } from './paths.js';
@@ -82,4 +84,26 @@ test("one failed save doesn't fail the saves after it", async () => {
   await setSecret('six', { v: 6 });
   assert.deepEqual(await getSecret('six'), { v: 6 });
   assert.equal(await getSecret('five'), null);
+});
+
+test("a copy put in the vault's place between reading it and asking its time is a finished save, not an error", async () => {
+  await setSecret("landed", { v: 1 });
+  const latest = readFileSync(VAULT, "utf8");
+  writeFileSync(TMP, latest); // a save under way, its copy complete
+  // The save puts it in place just as its time is asked: gone by then.
+  const real = fsp.stat;
+  fsp.stat = (async (p: Parameters<typeof real>[0], ...rest: unknown[]) => {
+    if (String(p) === TMP) {
+      rmSync(TMP, { force: true });
+      throw Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" });
+    }
+    return (real as (...a: unknown[]) => unknown)(p, ...rest);
+  }) as typeof real;
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await getSecret("landed"), { v: 1 });
+  } finally {
+    fsp.stat = real;
+    syncBuiltinESMExports();
+  }
 });

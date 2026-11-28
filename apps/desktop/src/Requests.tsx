@@ -259,9 +259,11 @@ function RequestRow({
           <DeptIcon size={15} strokeWidth={1.75} className="request-dept" />
           <span className="request-agent">{agent.name}</span>
           <span className="request-summary">{request.summary}</span>
+          {/* Turning only while a run of its is on this one or booked for it: a request
+              left at its stage with neither spun "forever" (it's woken again, engineer.ts). */}
           {engineerOnIt && (
-            <span className="request-status working">
-              <Spinner size={12} />
+            <span className={`request-status${typing ? ' working' : ''}`} title={typing ? undefined : 'With the Agency Engineer: it picks this up on its next run'}>
+              {typing && <Spinner size={12} />}
               Agency Engineer
             </span>
           )}
