@@ -1,6 +1,7 @@
 name: Release
 
-# Builds the Windows installer, the Mac apps (Apple silicon and Intel, signed and
+# Builds the Windows web installer (a small Setup.exe that downloads the app as
+# it installs), the Mac apps (Apple silicon and Intel, signed and
 # notarized) and the Linux AppImage and .deb, and publishes them as one draft
 # GitHub Release, which the app's auto-update reads once it's published - or, with "store", the
 # Microsoft Store package, kept as this run's artifact to upload to Partner
@@ -96,7 +97,13 @@ jobs:
           else
             echo "::warning::No Azure signing set up in the release environment: this build is unsigned."
           fi
-          npx electron-builder --win --publish always "${SIGN[@]}"
+          # The web installer (nsis-web): a small signed Setup.exe that downloads the
+          # app's package, <name>-<version>-x64.nsis.7z, from this release as it
+          # installs. Its name comes from package.json's name, and "@eaa/electron"
+          # would make it "@eaaelectron-...", which GitHub renames on upload (breaking
+          # the installer's link): so the build gets a plain one. The app's own name
+          # (and with it its data folder) is productName, which stays as it is.
+          npx electron-builder --win --publish always "${SIGN[@]}" "-c.extraMetadata.name=extremely-autonomous-agents"
 
       # The Store signs the package itself, so no signing here. Its identity comes
       # from Partner Center (Product identity), kept as variables in `release`.
@@ -241,7 +248,7 @@ jobs:
           fi
           HAVE=$(gh api "repos/$REPO/releases/$IDS/assets" --paginate -q '.[].name')
           MISSING=""
-          for f in Extremely-Autonomous-Agents-Setup.exe latest.yml \
+          for f in Extremely-Autonomous-Agents-Setup.exe "extremely-autonomous-agents-${{ inputs.version }}-x64.nsis.7z" latest.yml \
                    Extremely-Autonomous-Agents-arm64.dmg Extremely-Autonomous-Agents-x64.dmg \
                    Extremely-Autonomous-Agents-arm64.zip Extremely-Autonomous-Agents-x64.zip latest-mac.yml \
                    Extremely-Autonomous-Agents.AppImage Extremely-Autonomous-Agents.deb latest-linux.yml; do

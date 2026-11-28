@@ -49,7 +49,7 @@
       }
     ],
     "win": {
-      "target": "nsis",
+      "target": "nsis-web",
       "icon": "build/icon.ico"
     },
     "nsis": {
@@ -58,6 +58,9 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "runAfterFinish": true,
+      "artifactName": "Extremely-Autonomous-Agents-Setup.${ext}"
+    },
+    "nsisWeb": {
       "artifactName": "Extremely-Autonomous-Agents-Setup.${ext}"
     },
     "mac": {

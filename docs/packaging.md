@@ -147,6 +147,14 @@ people get no "unknown publisher" warning.
   app. Hardened runtime with `build/entitlements.mac.plist` (JIT, unsigned
   memory and other libraries, for the agency on Electron's Node).
 - **Linux**: AppImage (updates itself) and `.deb`, x64.
+- **Windows**: a web installer (`nsis-web`). `Extremely-Autonomous-Agents-Setup.exe`
+  is about 1 MB, signed; when run it downloads the app's package,
+  `extremely-autonomous-agents-<version>-x64.nsis.7z`, from the same GitHub release
+  (so the release must be published before that installer works) and checks it
+  against the hash built into it. The updater downloads only the package. The
+  Release workflow names the package with `-c.extraMetadata.name`: from
+  `@eaa/electron` it would start with `@`, which GitHub renames on upload. The app
+  goes by `productName`, so its data folder doesn't change.
 - The installer's name has no version in it (`Extremely-Autonomous-Agents-Setup.exe`), so
   `https://github.com/maxkxd/extremely-autonomous-agents/releases/latest/download/Extremely-Autonomous-Agents-Setup.exe`
   always gets the newest - that's the website's Download link. The same goes
