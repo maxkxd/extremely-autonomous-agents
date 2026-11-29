@@ -28,6 +28,7 @@ import { availableModels } from '../models/connections.js';
 import type { Tier } from '../catalog.js';
 import { FLEET_ENGINEER, loadAgent, type AgentDef } from './agent.js';
 import { agencyHoldNote, answerRequest, personWrites, setAgencyState } from './api.js';
+import { setups, type AgentSetup } from './setup.js';
 import { decideApproval } from './approvals.js';
 import { startOfDay } from './clock.js';
 import { DOCTOR } from './doctor.js';
@@ -86,6 +87,21 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 const str = (description: string) => ({ type: 'string', description });
 const num = (description: string) => ({ type: 'number', description });
 const json = (v: unknown) => JSON.stringify(v, null, 2);
+
+// --- A new agent's setup, as its card shows it (setup.ts) ------------------------------
+// A new agent waits, stopped, until what it asked for is connected and a person presses
+// Start - here start_agent. Starting it any other way skipped that and it ran at once
+// with nothing set up.
+const setupView = (s: AgentSetup) => ({
+  ready: s.ready,
+  still_needed: s.items.filter(i => !i.connected).map(i => ({ what: i.name, request_id: i.requestId, being_set_up_by_engineer: i.building })),
+  connected: s.items.filter(i => i.connected).map(i => i.name),
+});
+function notReadyText(name: string, s: AgentSetup): string {
+  const v = setupView(s);
+  const left = v.still_needed.map(i => `${i.what} (request #${i.request_id}${i.being_set_up_by_engineer ? ', the Agency Engineer is still setting it up' : ''})`).join('; ');
+  return `${name} is still being set up, so it can't start yet: it needs ${left || 'at least one of the connections it asked for (every one was turned down)'}. Go through those with the person (list_requests, then reply_to_request or answer_request), and start it with start_agent once list_agents shows its setup ready.`;
+}
 
 // Whose agency it is: the host (until orgs exist, whoever runs the app).
 const hostPerson = () => getSetting<string | null>('host_person', null);
@@ -301,7 +317,9 @@ const TOOLS: Tool[] = [
       const st = stateOf(agentId).state;
       if (st === 'stopped' || st === 'draining') {
         const hold = agencyHoldNote();
-        throw new Error(`${meta.name} is ${st === 'stopped' ? 'stopped' : 'on standby'}, so it wouldn't start on it.${hold || ' Turn it back on first (set_agent, state: active).'}`);
+        const setup = st === 'stopped' ? (await setups())[agentId] : undefined;
+        const how = setup ? (setup.ready ? ' It is new and set up: start it first (start_agent).' : ` ${notReadyText(meta.name, setup)}`) : ' Turn it back on first (set_agent, state: active).';
+        throw new Error(`${meta.name} is ${st === 'stopped' ? 'stopped' : 'on standby'}, so it wouldn't start on it.${hold || how}`);
       }
       const task = scrub(String(a.task ?? '')).trim().slice(0, 6000);
       if (!task) throw new Error('No task given.');
@@ -321,6 +339,7 @@ const TOOLS: Tool[] = [
       const month = monthSpendByAgent(Date.now());
       const dept = lc(a.department);
       const out = [];
+      const inSetup = await setups();
       for (const id of await listIds()) {
         const m = await readMeta(id);
         if (!m) continue;
@@ -346,6 +365,8 @@ const TOOLS: Tool[] = [
           running_now: running?.id ?? null,
           pending_approvals: one<{ n: number }>("SELECT COUNT(*) AS n FROM approvals WHERE agent_id = ? AND status = 'pending' AND expires_at > ?", id, Date.now())?.n ?? 0,
           open_tasks: one<{ n: number }>("SELECT COUNT(*) AS n FROM tasks WHERE agent_id = ? AND status = 'open'", id)?.n ?? 0,
+          // A new agent still in setup: what it waits for before start_agent.
+          setup: inSetup[id] ? setupView(inSetup[id]) : undefined,
         });
       }
       return json(out);
@@ -530,6 +551,9 @@ const TOOLS: Tool[] = [
       if (a.state !== undefined) {
         const state = String(a.state);
         if (!['active', 'draining', 'stopped'].includes(state)) throw new Error('state is active, draining or stopped.');
+        // A new agent in setup starts as its card's Start does: once its setup is done.
+        const setup = state === 'stopped' ? undefined : (await setups())[agentId];
+        if (setup && !setup.ready) throw new Error(notReadyText(meta.name, setup));
         exec('UPDATE agent_state SET state = ?, updated_at = ? WHERE agent_id = ?', state, now, agentId);
         if (state === 'stopped') abortRun(agentId);
         if (state === 'active') exec('UPDATE agent_state SET fail_streak = 0, backoff_until = NULL WHERE agent_id = ?', agentId);
@@ -540,6 +564,25 @@ const TOOLS: Tool[] = [
       const st = stateOf(agentId);
       const goals = await goalLine(agentId, false);
       return `${meta.name}: ${st.state}.${goals ? ` ${goals}` : ''}${st.state !== 'active' ? agencyHoldNote() : ''}`;
+    },
+  },
+  {
+    name: 'start_agent',
+    description:
+      "Start a new agent: its card's Start button. A new agent waits, stopped, until the connections it asked for are set up (list_agents shows its setup: what's still needed, each with its request) - go through those requests with the person first (list_requests, reply_to_request, answer_request). Refused while anything is still needed, saying what. Ends its setup for good; from then on set_agent changes its state.",
+    schema: obj({ agent_id: str('The agent id') }, ['agent_id']),
+    run: async a => {
+      const { agentId, meta } = await agentOrThrow(a.agent_id);
+      if (meta.builtIn) throw new Error(`${meta.name} is built in: it has no Start of its own.`);
+      await requireMakerOrAdmin(agentId, null, currentActor(), 'start it');
+      const st = stateOf(agentId);
+      const setup = (await setups())[agentId];
+      if (!setup) return `${meta.name} isn't waiting to be started (it's ${st.state}): set_agent changes its state.${st.state !== 'active' ? agencyHoldNote() : ''}`;
+      if (!setup.ready) throw new Error(notReadyText(meta.name, setup));
+      const now = Date.now();
+      exec("UPDATE agent_state SET state = 'active', setup = NULL, fail_streak = 0, backoff_until = NULL, updated_at = ? WHERE agent_id = ?", now, agentId);
+      const goals = await goalLine(agentId, false);
+      return `${meta.name} is started: active.${goals ? ` ${goals}` : ''}${agencyHoldNote()}`;
     },
   },
   {
@@ -624,7 +667,7 @@ const TOOLS: Tool[] = [
       const raised = b.ferocity && tools.ferocity && tools.ferocity.apocalyptic_floor > Math.round(b.ferocity.apocalyptic_floor);
       const said = (b.report_place ?? '').trim();
       return [
-        `Created ${b.name} (${id}) for ${person}${hostOrg() ? ` at ${hostOrg()}` : ''}. It's on the dashboard.`,
+        `Created ${b.name} (${id}) for ${person}${hostOrg() ? ` at ${hostOrg()}` : ''}. It's on the dashboard, stopped while it's set up: it never starts by itself. Go through what it asked for with the person (list_agents shows its setup, list_requests the requests), then start it with start_agent - the card's Start.`,
         `Tools: ${Object.entries(tools.tool_tiers).map(([t, tier]) => `${t} [${tier}]`).join(', ')}`,
         tools.events?.length ? `Wakes on: ${tools.events.join(', ')}` : 'Wakes on: its schedule only',
         asked.length ? `Asked the Agency Engineer for (requests, shown to the person once it needs them):
@@ -1261,6 +1304,7 @@ export const HINTS: Record<string, Hint> = {
   list_models: { title: 'List AI models', read: true },
   set_agent_models: { title: "Set an agent's models", idempotent: true },
   set_agent: { title: "Set an agent's goal or state", idempotent: true },
+  start_agent: { title: 'Start a new agent once its setup is done', idempotent: true },
   set_agency_state: { title: 'Resume, pause or stop the whole agency', destructive: true, idempotent: true },
   builder_guide: { title: 'Agent builder guide', read: true },
   check_build: { title: 'Check an agent build', read: true },

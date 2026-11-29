@@ -430,6 +430,30 @@
     }
   },
   {
+    "name": "start_agent",
+    "title": "Start a new agent once its setup is done",
+    "description": "Start a new agent: its card's Start button. A new agent waits, stopped, until the connections it asked for are set up (list_agents shows its setup: what's still needed, each with its request) - go through those requests with the person first (list_requests, reply_to_request, answer_request). Refused while anything is still needed, saying what. Ends its setup for good; from then on set_agent changes its state.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "description": "The agent id"
+        }
+      },
+      "required": [
+        "agent_id"
+      ]
+    },
+    "annotations": {
+      "title": "Start a new agent once its setup is done",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "set_agency_state",
     "title": "Resume, pause or stop the whole agency",
     "description": "The whole agency's state, as the dashboard's Resume agency / Standby / Stop agency: active (agents work), standby (nothing starts by itself; people are still answered), stopped (every run cut short, nothing runs, built-ins included). It holds every agent over its own state, so an agent set active stays on standby while the agency is. Leave state out to see it. Needs an admin.",

@@ -296,3 +296,47 @@ test("create_agent keeps what the app's builder keeps: the report place, the not
   assert.deepEqual([d.where, d.tool], ['Google Drive folder "Partnerships"', 'docs.update_sheet']);
   assert.ok((await loadPerson(person)).notes.includes('Signs his emails "Cheers," then his first name.'));
 });
+
+test("a new agent waits in setup: list_agents shows what it needs, set_agent can't skip it, start_agent is the card's Start", async () => {
+  const made = await call(owner, 'create_agent', {
+    name: 'Podcast Booker',
+    department: 'sales',
+    charter: '# CHARTER - Podcast Booker',
+    models: [{ connection: 'anthropic', model: 'claude-sonnet-5-5', effort: 'high' }],
+    tools: [{ id: 'web.web_search', tier: 'T0', why: 'finding shows' }],
+    approval_hours: [],
+    new_tools: [],
+    events: [],
+    new_events: [],
+    kpi: [{ id: 'web.web_search', label: 'shows found', amount: 5, period: 'week' }],
+    max_runs_per_day: 20,
+    ferocity: { steady_every_hours: 24, driven_every_hours: 12, relentless_every_hours: 6, driven_soft_floor: 3, relentless_floor: 10, apocalyptic_floor: 30, counts: ['web.web_search'], hint: 'x', extra_effort: 'x' },
+    natural_limits: [],
+    profile_notes: [],
+    person_notes: [],
+  });
+  assert.equal(made.error, false, made.text);
+  assert.match(made.text, /stopped while it's set up: it never starts by itself.*start_agent/);
+  const id = made.text.match(/Created Podcast Booker \(([^)]+)\)/)![1];
+  // It asked for a CRM (as the Agency Engineer files one for a new agent).
+  exec("INSERT INTO requests (id, agent_id, what, why, created_at, status, setup, service) VALUES (501, ?, 'Connect a CRM', 'To log the shows', 0, 'open', 1, 'crm')", id);
+  const listed = JSON.parse((await call(owner, 'list_agents')).text).find((a: { id: string }) => a.id === id);
+  assert.equal(listed.state, 'stopped');
+  assert.equal(listed.setup.ready, false);
+  assert.deepEqual(listed.setup.still_needed.find((i: { request_id: number }) => i.request_id === 501), { what: 'CRM', request_id: 501, being_set_up_by_engineer: false });
+  const skipped = await call(owner, 'set_agent', { agent_id: id, state: 'active' });
+  assert.equal(skipped.error, true);
+  assert.match(skipped.text, /still being set up, so it can't start yet: it needs .*CRM \(request #501\)/);
+  assert.equal((await call(owner, 'start_agent', { agent_id: id })).error, true);
+  assert.equal(JSON.parse((await call(owner, 'list_agents')).text).find((a: { id: string }) => a.id === id).state, 'stopped', 'still waiting');
+  // The person connects it: the request is done, its setup ready, and Start starts it.
+  exec("UPDATE requests SET status = 'done' WHERE agent_id = ? AND setup = 1", id);
+  assert.equal(JSON.parse((await call(owner, 'list_agents')).text).find((a: { id: string }) => a.id === id).setup.ready, true);
+  const started = await call(owner, 'start_agent', { agent_id: id });
+  assert.equal(started.error, false, started.text);
+  assert.match(started.text, /^Podcast Booker is started: active\./);
+  const after = JSON.parse((await call(owner, 'list_agents')).text).find((a: { id: string }) => a.id === id);
+  assert.equal(after.state, 'active');
+  assert.equal(after.setup, undefined, 'setup is over for good');
+  assert.match((await call(owner, 'start_agent', { agent_id: id })).text, /isn't waiting to be started/);
+});
