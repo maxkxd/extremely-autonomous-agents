@@ -1,3 +1,4 @@
+import { DUE_SOON_MS, dueText, parseDue } from './task-due.js';
 import { randomBytes } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -89,19 +90,23 @@ const num = (description: string) => ({ type: 'number', description });
 const json = (v: unknown) => JSON.stringify(v, null, 2);
 
 // --- A new agent's setup, as its card shows it (setup.ts) ------------------------------
-// A new agent waits, stopped, until what it asked for is connected and a person presses
-// Start - here start_agent. Starting it any other way skipped that and it ran at once
-// with nothing set up.
+// A new agent waits, stopped, until a person presses Start - here start_agent. Its setup
+// (what it asked for) is shown first so the person decides with it in view; it never
+// blocks the start: a request that can't be done (something the Agency Engineer asked
+// for wrongly) would otherwise keep the agent waiting for ever.
 const setupView = (s: AgentSetup) => ({
   ready: s.ready,
   still_needed: s.items.filter(i => !i.connected).map(i => ({ what: i.name, request_id: i.requestId, being_set_up_by_engineer: i.building })),
   connected: s.items.filter(i => i.connected).map(i => i.name),
 });
-function notReadyText(name: string, s: AgentSetup): string {
-  const v = setupView(s);
-  const left = v.still_needed.map(i => `${i.what} (request #${i.request_id}${i.being_set_up_by_engineer ? ', the Agency Engineer is still setting it up' : ''})`).join('; ');
-  return `${name} is still being set up, so it can't start yet: it needs ${left || 'at least one of the connections it asked for (every one was turned down)'}. Go through those with the person (list_requests, then reply_to_request or answer_request), and start it with start_agent once list_agents shows its setup ready.`;
-}
+const stillNeeded = (s: AgentSetup) =>
+  setupView(s)
+    .still_needed.map(i => `${i.what} (request #${i.request_id}${i.being_set_up_by_engineer ? ', the Agency Engineer is still setting it up' : ''})`)
+    .join('; ') || 'the connections it asked for (every one was turned down)';
+const sentence = (s: string) => (/[.!?]$/.test(s.trim()) ? s : `${s}.`);
+// Said when it starts before its setup is done: what it will be missing.
+const startedEarlyText = (_name: string, s: AgentSetup) =>
+  ` Its setup isn't finished: it still has no ${stillNeeded(s)}. It works without them where it can and says what it couldn't do; those requests stay open (list_requests) - connect them, or turn them down if they aren't wanted.`;
 
 // Whose agency it is: the host (until orgs exist, whoever runs the app).
 const hostPerson = () => getSetting<string | null>('host_person', null);
@@ -309,7 +314,7 @@ const TOOLS: Tool[] = [
   {
     name: 'give_task',
     description: "Give an agent a job, from you: it starts on it as soon as it can and marks it done with the result (agent_activity shows it). For a question or a quick word, run_agent with a message instead.",
-    schema: obj({ agent_id: str('The agent id (list_agents)'), task: str('The whole job, with everything it needs to know') }, ['agent_id', 'task']),
+    schema: obj({ agent_id: str('The agent id (list_agents)'), task: str('The whole job, with everything it needs to know'), due: str('Optional: when it is needed by - a date or time (2026-12-01, 2026-12-01T17:00) or "in 6 hours". The agent runs sooner until it is done, then goes back to its usual pace.') }, ['agent_id', 'task']),
     run: async a => {
       const { agentId, meta } = await agentOrThrow(a.agent_id);
       if (meta.builtIn || meta.service) throw new Error(`${meta.name} is built in and takes no jobs. Requests and its DM channel reach the Agency Engineer.`);
@@ -318,13 +323,14 @@ const TOOLS: Tool[] = [
       if (st === 'stopped' || st === 'draining') {
         const hold = agencyHoldNote();
         const setup = st === 'stopped' ? (await setups())[agentId] : undefined;
-        const how = setup ? (setup.ready ? ' It is new and set up: start it first (start_agent).' : ` ${notReadyText(meta.name, setup)}`) : ' Turn it back on first (set_agent, state: active).';
+        const how = setup ? ` It is new and waiting to be started: start it first (start_agent)${setup.ready ? '' : ` - its setup still needs ${stillNeeded(setup)}`}.` : ' Turn it back on first (set_agent, state: active).';
         throw new Error(`${meta.name} is ${st === 'stopped' ? 'stopped' : 'on standby'}, so it wouldn't start on it.${hold || how}`);
       }
       const task = scrub(String(a.task ?? '')).trim().slice(0, 6000);
       if (!task) throw new Error('No task given.');
       const by = currentActor();
-      const t = exec('INSERT INTO tasks (agent_id, from_agent, task, created_at) VALUES (?, NULL, ?, ?)', agentId, task, Date.now());
+      const due = parseDue(a.due);
+      const t = exec('INSERT INTO tasks (agent_id, from_agent, task, created_at, due_at) VALUES (?, NULL, ?, ?, ?)', agentId, task, Date.now(), due);
       book(agentId, 'handoff', `Task #${t.lastInsertRowid} from ${by.name || 'a person'}: ${task}`);
       return `Given to ${meta.name} as task #${t.lastInsertRowid}; it starts as soon as it can.`;
     },
@@ -548,12 +554,13 @@ const TOOLS: Tool[] = [
         const g = checkGoal(agent, label, a.amount, a.period, now);
         setGoal(agentId, label, g.amount, g.period, now);
       }
+      let early = '';
       if (a.state !== undefined) {
         const state = String(a.state);
         if (!['active', 'draining', 'stopped'].includes(state)) throw new Error('state is active, draining or stopped.');
-        // A new agent in setup starts as its card's Start does: once its setup is done.
+        // A new agent still in setup: it starts, and the answer says what isn't set up yet.
         const setup = state === 'stopped' ? undefined : (await setups())[agentId];
-        if (setup && !setup.ready) throw new Error(notReadyText(meta.name, setup));
+        if (setup && !setup.ready) early = startedEarlyText(meta.name, setup);
         exec('UPDATE agent_state SET state = ?, updated_at = ? WHERE agent_id = ?', state, now, agentId);
         if (state === 'stopped') abortRun(agentId);
         if (state === 'active') exec('UPDATE agent_state SET fail_streak = 0, backoff_until = NULL WHERE agent_id = ?', agentId);
@@ -563,13 +570,13 @@ const TOOLS: Tool[] = [
       }
       const st = stateOf(agentId);
       const goals = await goalLine(agentId, false);
-      return `${meta.name}: ${st.state}.${goals ? ` ${goals}` : ''}${st.state !== 'active' ? agencyHoldNote() : ''}`;
+      return `${meta.name}: ${st.state}.${goals ? ` ${sentence(goals)}` : ''}${early}${st.state !== 'active' ? agencyHoldNote() : ''}`;
     },
   },
   {
     name: 'start_agent',
     description:
-      "Start a new agent: its card's Start button. A new agent waits, stopped, until the connections it asked for are set up (list_agents shows its setup: what's still needed, each with its request) - go through those requests with the person first (list_requests, reply_to_request, answer_request). Refused while anything is still needed, saying what. Ends its setup for good; from then on set_agent changes its state.",
+      "Start a new agent: its card's Start button. A new agent waits, stopped, for a person to start it. list_agents shows its setup - the connections it asked for and what's still needed, each with its request: go through those with the person first (list_requests, reply_to_request, answer_request). It still starts when some aren't done - the person may want to skip one, or one may not be doable - and the answer says what it's missing. Ends its setup for good; from then on set_agent changes its state.",
     schema: obj({ agent_id: str('The agent id') }, ['agent_id']),
     run: async a => {
       const { agentId, meta } = await agentOrThrow(a.agent_id);
@@ -578,11 +585,10 @@ const TOOLS: Tool[] = [
       const st = stateOf(agentId);
       const setup = (await setups())[agentId];
       if (!setup) return `${meta.name} isn't waiting to be started (it's ${st.state}): set_agent changes its state.${st.state !== 'active' ? agencyHoldNote() : ''}`;
-      if (!setup.ready) throw new Error(notReadyText(meta.name, setup));
       const now = Date.now();
       exec("UPDATE agent_state SET state = 'active', setup = NULL, fail_streak = 0, backoff_until = NULL, updated_at = ? WHERE agent_id = ?", now, agentId);
       const goals = await goalLine(agentId, false);
-      return `${meta.name} is started: active.${goals ? ` ${goals}` : ''}${agencyHoldNote()}`;
+      return `${meta.name} is started: active.${goals ? ` ${sentence(goals)}` : ''}${setup.ready ? '' : startedEarlyText(meta.name, setup)}${agencyHoldNote()}`;
     },
   },
   {

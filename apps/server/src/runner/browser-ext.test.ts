@@ -32,7 +32,7 @@ import { accountRow, passwordTyped, waitingInRun, type PageFacts } from './accou
 import { listPasswords, passwordRow } from './passwords.js';
 import type { CdpConn } from './cdp.js';
 import { all, one, resetDbForTests, run as exec } from './db.js';
-import { runEnded, type RunCtx } from './tools.js';
+import { execute, registerTools, runEnded, type RunCtx } from './tools.js';
 
 // The agents' browser on the extension (docs/browser-extension.md), against a fake of
 // the small DevTools browser the extension emulates: agent tabs only, tab groups, a
@@ -845,4 +845,23 @@ test("a request's sign-in button with no browser number opens the browser its ag
   assert.equal(edge.of('Target.createTarget').length, before[0] + 1);
   await __setBrowserConnForTest(31, null);
   await __setBrowserConnForTest(32, null);
+});
+
+test("web search's free allowance used up: the search runs in the agent's own browser, and nobody is asked for a key", async () => {
+  // Stands in for Tavily's free mode out for the hour.
+  registerTools([{ id: 'web.web_search', tier: 'T0', description: 'x', schema: { type: 'object' }, impl: async () => { throw new Error('Tavily answered 429: its free no-key limit (shared, per hour) is used up for now.'); } }]);
+  const b = new FakeBrowser();
+  await __setBrowserConnForTest(41, b, "Agents' profile 41");
+  const researcher = { id: 'zz-ext-search', name: 'Researcher', department: 'research', owner: null, org: null, charter: '# Researcher', models: [], tiers: { 'web.web_search': 'T0', 'signed_in_browser.open': 'T0' }, approvalHours: {}, newTools: [], events: [], newEvents: [], output: [{ action: 'web.web_search', label: 'searches' }], maxRunsPerDay: 24, ferocity: { every_hours: [24, 12, 6, 1], soft_floor: 3, floor: 10, apocalyptic_floor: 30, counts: ['web.web_search'], hint: '', extra_effort: '' }, limits: [] };
+  const c = ctx('r-search-1', researcher as never);
+  const ids = new Map([['web__web_search', 'web.web_search']]);
+  const first = await execute(c, { id: '1', name: 'web__web_search', args: { query: 'bike shops Melbourne' } }, ids);
+  assert.equal(first.outcome, 'ok', first.content);
+  assert.match(first.content, /ran in your browser: https:\/\/html\.duckduckgo\.com\/html\/\?q=bike%20shops%20Melbourne/);
+  // Still out on the next call (paused): straight to the browser again.
+  const second = await execute(c, { id: '2', name: 'web__web_search', args: { query: 'bike repair' } }, ids);
+  assert.equal(second.outcome, 'ok', second.content);
+  assert.equal(all("SELECT id FROM requests WHERE what LIKE 'Add a key%' AND status = 'open'").length, 0, 'no key asked for');
+  await runEnded('r-search-1');
+  await __setBrowserConnForTest(41, null);
 });

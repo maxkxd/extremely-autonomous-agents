@@ -21,6 +21,8 @@ export function openDb(path = FILE): DatabaseSync {
   db.exec(SCHEMA);
   // Columns added after a store may already exist.
   for (const sql of [
+    // A task's deadline, when it was given one (tasks.ts): it runs the agent sooner until met.
+    'ALTER TABLE tasks ADD COLUMN due_at INTEGER',
     'ALTER TABLE approvals ADD COLUMN note TEXT',
     'ALTER TABLE approvals ADD COLUMN result TEXT',
     // When an approved action runs (action-queue.ts): its state, when it's due, the

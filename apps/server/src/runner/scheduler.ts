@@ -19,6 +19,7 @@ import { expireApprovals, recoverInterruptedActions, runDueActions, setQueueWake
 import { all, getSetting, one, run as exec, setSetting } from './db.js';
 import { backstop, HOUR, parallelSlots, scheduledDue, STEADY } from './ferocity.js';
 import { bookGoalRuns, GOAL_BATCH, goalDue, paceFor } from './goals.js';
+import { dueTasksHurry } from './task-due.js';
 import { conductPace } from './conductor.js';
 
 import { resumeDue, runsToday as runsOnDay } from './selfsettings.js';
@@ -158,6 +159,7 @@ export function book(agentId: string, trigger: Trigger, task: string | null, due
   exec('INSERT INTO bookings (agent_id, trigger, task, due_at, created_at, person_id) VALUES (?, ?, ?, ?, ?, ?)', agentId, trigger, task, dueAt, Date.now(), person);
 }
 
+const DUE_GAP_MS = 20_000; // a breath between runs hurrying for a deadline
 export const RUN_NOW_IN_FLIGHT = 'A run is already in progress. Another will start when it finishes.';
 export const RUN_NOW_QUEUED = 'A run is already queued and will start shortly.';
 export function queueRunNow(agentId: string, now = Date.now()): { ok: true; queued?: boolean; message?: string } {
@@ -493,6 +495,9 @@ export function nextRun(agent: AgentDef, st: ReturnType<typeof stateOf>, now: nu
   // Whatever is or isn't connected yet: a new agent waits for its tools stopped
   // (setup.ts), so one running without them was resumed on purpose.
   const last = one<{ ended_at: number | null }>("SELECT ended_at FROM runs WHERE agent_id = ? AND status != 'running' ORDER BY started_at DESC LIMIT 1", agent.id);
+  // Tasks due within a day (or overdue): its next run as soon as this one has had a breath,
+  // until they're done - then its goals' pace again (task-due.ts).
+  if (!BUILT_IN_IDS.includes(agent.id) && dueTasksHurry(agent.id, now) && (!last?.ended_at || now - last.ended_at >= DUE_GAP_MS)) return { trigger: 'scheduled', task: null };
   // Its goals' pace says when its next run is due.
   if (pace) return goalDue(pace, st.last_scheduled_at ?? last?.ended_at ?? null, last?.ended_at ?? null, now) ? { trigger: 'scheduled', task: null } : null;
   // A built-in keeps its own schedule.

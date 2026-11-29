@@ -1,3 +1,4 @@
+import { DUE_SOON_MS, dueText, parseDue } from './task-due.js';
 import { readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, normalize, relative, sep } from 'node:path';
@@ -104,10 +105,12 @@ export function fileRequest(
       'INSERT INTO requests (agent_id, run_id, what, why, evidence, expected_effect, created_at, stage, service, joined_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       agentId,
       runId,
-      r.what.slice(0, 500),
-      r.why.slice(0, 2000),
-      r.evidence ? r.evidence.slice(0, 4000) : null,
-      r.expected_effect ? r.expected_effect.slice(0, 1000) : null,
+      // Whole, as the agent wrote it: how long is the agent's judgement (its instructions
+      // ask for short), and a cut-off request lost the very detail the person needed.
+      r.what,
+      r.why,
+      r.evidence || null,
+      r.expected_effect || null,
       now,
       joins ? 'joined' : toEngineer ? 'engineer' : 'person',
       r.service ?? null,
@@ -153,7 +156,7 @@ export function settleJoined(wake: Wake, now = Date.now()): number[] {
     if (r.status === 'done') {
       const answer = r.answer?.trim() || 'Done.';
       run("UPDATE requests SET status = 'done', answer = ?, answered_at = ?, stage = NULL WHERE id = ?", answer, now, r.id);
-      wake(r.agent_id, 'request done', `Request #${r.id} is answered: ${answer.slice(0, 600)}`);
+      wake(r.agent_id, 'request done', `Request #${r.id} is answered: ${answer}`);
       continue;
     }
     const lead = next.get(r.lead);
@@ -373,7 +376,7 @@ const BUILTIN: ToolDef[] = [
       {
         what: str("Its title: what you need, in 10 words or fewer, with what it's for, so it makes sense on its own - \"Sign in to Facebook so I can read the two groups\", not \"A request\". The details go in why."),
         why: str('Why: what it lets you do, in a sentence or two. The person reads it.'),
-        evidence: str("What you tried, or what shows you need it, in a few short lines. A long list (sites, rows, repositories) goes in your sheet or files: say where, don't paste it. The Agency Engineer turns this into the person's steps."),
+        evidence: str("What you tried, or what shows you need it, in a few short lines: what's blocked and by what, with counts (\"14 sites need a Google sign-in, 8 a CAPTCHA\") and two or three examples - never every item. The full list is in your sheet or files: say exactly where (the sheet, tab, and how the rows are marked). Keep every fact the person needs: which browser, which account, what you'll do without an answer. The Agency Engineer turns this into the person's steps."),
         expected_effect: str('What changes once you have it'),
       },
       ['what', 'why'],
@@ -435,11 +438,11 @@ const BUILTIN: ToolDef[] = [
     description: 'The tasks you owe: work other agents or people handed to you.',
     schema: obj({}),
     impl: (_a, ctx) => {
-      const rows = all<{ id: number; task: string; from_agent: string | null }>(
-        "SELECT id, task, from_agent FROM tasks WHERE agent_id = ? AND status = 'open' ORDER BY id",
+      const rows = all<{ id: number; task: string; from_agent: string | null; due_at: number | null }>(
+        "SELECT id, task, from_agent, due_at FROM tasks WHERE agent_id = ? AND status = 'open' ORDER BY due_at IS NULL, due_at, id",
         ctx.agent.id,
       );
-      return rows.length ? rows.map(r => `#${r.id} (from ${r.from_agent ?? 'a person'}): ${r.task}`).join('\n') : 'No open tasks.';
+      return rows.length ? rows.map(r => `#${r.id} (from ${r.from_agent ?? 'a person'}${r.due_at ? `, due ${dueText(r.due_at)}${r.due_at < Date.now() ? ' - overdue' : ''}` : ''}): ${r.task}`).join('\n') : 'No open tasks.';
     },
   },
   {
@@ -469,7 +472,7 @@ const BUILTIN: ToolDef[] = [
     id: 'tasks.delegate_task',
     tier: 'T1',
     description: "Hand work to another agent in the agency whose job it is. It's woken to do it, and you're told the result on a later run.",
-    schema: obj({ agent_id: str('The agent to hand it to (its id)'), task: str('What to do, with everything it needs to know') }, ['agent_id', 'task']),
+    schema: obj({ agent_id: str('The agent to hand it to (its id)'), task: str('What to do, with everything it needs to know'), due: str('Optional: when it is needed by - a date or time (2026-12-01, 2026-12-01T17:00) or "in 6 hours". Only a real deadline: it runs that agent sooner until the task is done.') }, ['agent_id', 'task']),
     impl: async (a, ctx) => {
       const target = String(a.agent_id ?? '');
       const fleet = await ctx.fleet();
@@ -483,10 +486,11 @@ const BUILTIN: ToolDef[] = [
           `${who.name} is ${state === 'stopped' ? 'stopped' : 'on standby'} - a person's choice - so it won't pick work up now. Do what you can another way, or leave it for when it's back on (note it with memory.remember); don't file a request about it.`,
         );
       const task = wholeTask(String(a.task ?? ''), 'task');
-      const r = run('INSERT INTO tasks (agent_id, from_agent, task, created_at) VALUES (?, ?, ?, ?)', target, ctx.agent.id, task, ctx.now());
+      const due = parseDue(a.due, ctx.now());
+      const r = run('INSERT INTO tasks (agent_id, from_agent, task, created_at, due_at) VALUES (?, ?, ?, ?, ?)', target, ctx.agent.id, task, ctx.now(), due);
       ctx.wake(target, 'handoff', `Task #${r.lastInsertRowid} from ${ctx.agent.name}: ${task}`);
       await handoffLines(ctx.agent.id, target, 'asked', task, ctx.now());
-      return `Handed to ${who.name} as task #${r.lastInsertRowid}.`;
+      return `Handed to ${who.name} as task #${r.lastInsertRowid}${due ? `, due ${dueText(due)}` : ''}.`;
     },
   },
   {
@@ -863,6 +867,22 @@ export function rateLimitPause(message: string): number | null {
   if (!daily && !/\b429\b|rate limit|too many requests|many requests fired|rateLimitExceeded|RESOURCE_EXHAUSTED/i.test(message)) return null;
   return daily || /24 hours|daily|per day|a day|today/i.test(message) ? 3_600_000 : 60_000;
 }
+// Web search with its allowance used up (Tavily's free mode is one hourly allowance
+// shared by everyone): the same search in the agent's own browser, as a person would -
+// no key, nothing for anyone to do. DuckDuckGo's plain results page reads cleanly.
+async function searchInBrowser(args: Record<string, unknown>, ctx: RunCtx): Promise<string | null> {
+  const open = find('signed_in_browser.open');
+  const q = String(args.query ?? '').trim();
+  if (!open || !q) return null;
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
+  try {
+    const page = await open.impl({ url }, ctx);
+    return `(Web search's allowance is used up for now, so this search ran in your browser: ${url}. Open a result with signed_in_browser.open or web.fetch_page.)\n\n${page}`;
+  } catch (e) {
+    console.error('[tools] Searching in the browser instead failed:', (e as Error).message);
+    return null;
+  }
+}
 const serviceOf = (id: string) => id.split('.')[0];
 // What a limit pauses: a service's tools together - but the web tools each on its
 // own, since each is served by something else (search hitting Tavily's free cap
@@ -991,6 +1011,11 @@ export async function execute(ctx: RunCtx, call: Call, ids: Map<string, string>)
     });
   }
   const paused = pausedUntil.get(limitOf(id));
+  // Web search's limit reached: the search is done in the agent's own browser instead.
+  if (paused && paused.until > ctx.now() && id === 'web.web_search') {
+    const found = await searchInBrowser(call.args, ctx);
+    if (found) return record({ content: found, error: false, outcome: 'ok', counted: n });
+  }
   if (paused && paused.until > ctx.now())
     return record({
       content: `Not called: ${limitOf(id)}'s limit was reached (${paused.why.slice(0, 200)}). Its tools are paused for every agent until about ${clock(paused.until)}. That isn't a broken tool and doesn't count against you - do the rest of your work meanwhile.`,
@@ -1053,6 +1078,10 @@ export async function execute(ctx: RunCtx, call: Call, ids: Map<string, string>)
     const pause = rateLimitPause(message);
     if (pause) {
       pausedUntil.set(limitOf(id), { until: ctx.now() + pause, why: message });
+      if (id === 'web.web_search') {
+        const found = await searchInBrowser(call.args, ctx);
+        if (found) return record({ content: found, error: false, outcome: 'ok', counted: n });
+      }
       return record({
         content: `${message}\n(${limitOf(id)}'s limit is reached: its tools are paused for every agent until about ${clock(ctx.now() + pause)}. Not a broken tool - do the rest of your work meanwhile.)`,
         error: true,

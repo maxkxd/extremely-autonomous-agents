@@ -297,7 +297,7 @@ test("create_agent keeps what the app's builder keeps: the report place, the not
   assert.ok((await loadPerson(person)).notes.includes('Signs his emails "Cheers," then his first name.'));
 });
 
-test("a new agent waits in setup: list_agents shows what it needs, set_agent can't skip it, start_agent is the card's Start", async () => {
+test("a new agent waits in setup: list_agents shows what it needs, start_agent is the card's Start and warns, never refuses", async () => {
   const made = await call(owner, 'create_agent', {
     name: 'Podcast Booker',
     department: 'sales',
@@ -324,19 +324,22 @@ test("a new agent waits in setup: list_agents shows what it needs, set_agent can
   assert.equal(listed.state, 'stopped');
   assert.equal(listed.setup.ready, false);
   assert.deepEqual(listed.setup.still_needed.find((i: { request_id: number }) => i.request_id === 501), { what: 'CRM', request_id: 501, being_set_up_by_engineer: false });
-  const skipped = await call(owner, 'set_agent', { agent_id: id, state: 'active' });
-  assert.equal(skipped.error, true);
-  assert.match(skipped.text, /still being set up, so it can't start yet: it needs .*CRM \(request #501\)/);
-  assert.equal((await call(owner, 'start_agent', { agent_id: id })).error, true);
-  assert.equal(JSON.parse((await call(owner, 'list_agents')).text).find((a: { id: string }) => a.id === id).state, 'stopped', 'still waiting');
-  // The person connects it: the request is done, its setup ready, and Start starts it.
-  exec("UPDATE requests SET status = 'done' WHERE agent_id = ? AND setup = 1", id);
-  assert.equal(JSON.parse((await call(owner, 'list_agents')).text).find((a: { id: string }) => a.id === id).setup.ready, true);
+  // Started before its setup is done (one request can't be done, or the person skips it): it starts, warned.
   const started = await call(owner, 'start_agent', { agent_id: id });
   assert.equal(started.error, false, started.text);
-  assert.match(started.text, /^Podcast Booker is started: active\./);
+  assert.match(started.text, /^Podcast Booker is started: active\. .*\. Its setup isn't finished: it still has no .*CRM \(request #501\)/);
   const after = JSON.parse((await call(owner, 'list_agents')).text).find((a: { id: string }) => a.id === id);
   assert.equal(after.state, 'active');
   assert.equal(after.setup, undefined, 'setup is over for good');
+  assert.equal(one<{ status: string }>('SELECT status FROM requests WHERE id = 501')!.status, 'open', 'its requests stay open');
   assert.match((await call(owner, 'start_agent', { agent_id: id })).text, /isn't waiting to be started/);
+});
+
+test('set_agent active on a new agent mid-setup starts it too, with the same warning', async () => {
+  exec("INSERT INTO agent_state (agent_id, ferocity, state, setup, updated_at) VALUES ('sales', 1, 'stopped', 1, 0) ON CONFLICT(agent_id) DO UPDATE SET state = 'stopped', setup = 1");
+  exec("INSERT INTO requests (id, agent_id, what, why, created_at, status, setup, service) VALUES (502, 'sales', 'Connect a CRM', 'Leads', 0, 'open', 1, 'crm')");
+  const r = await call(owner, 'set_agent', { agent_id: 'sales', state: 'active' });
+  assert.equal(r.error, false, r.text);
+  assert.match(r.text, /^Sales Agent: active\..*Its setup isn't finished: it still has no .*CRM \(request #502\)/);
+  exec("UPDATE requests SET status = 'rejected' WHERE id = 502");
 });

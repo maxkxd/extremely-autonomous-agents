@@ -380,7 +380,7 @@ function providers(forAgents = false): Map<string, { def: Omit<ToolDef, 'impl'>;
               if (!/answered 429/.test((e as Error).message)) throw e;
               onFreeLimit?.(integration.id);
               // Its own answer tells the agent to pay, or to sign up: it can do neither.
-              throw new Error(`${integration.name} answered 429: its free no-key limit (shared, per hour) is used up for now. The person has been asked for a key.`);
+              throw new Error(`${integration.name} answered 429: its free no-key limit (shared, per hour) is used up for now.`);
             }
           },
         });
@@ -649,7 +649,7 @@ export function repairingConnectionOf(toolId: string): string | null {
   for (const { integration } of loaded) if (states()[integration.id]?.repair && toolsOf(integration.id).some(([t]) => t === toolId)) return integration.name;
   return null;
 }
-// A free no-key mode's limit reached (Tavily's, per hour): the person is asked for a key.
+// A free no-key mode's limit reached (Tavily's, per hour): agents search in their browser meanwhile.
 let onFreeLimit: ((id: string) => void) | null = null;
 export const whenFreeLimit = (fn: (id: string) => void) => void (onFreeLimit = fn);
 

@@ -100,6 +100,10 @@
         "task": {
           "type": "string",
           "description": "The whole job, with everything it needs to know"
+        },
+        "due": {
+          "type": "string",
+          "description": "Optional: when it is needed by - a date or time (2026-12-01, 2026-12-01T17:00) or \"in 6 hours\". The agent runs sooner until it is done, then goes back to its usual pace."
         }
       },
       "required": [
@@ -432,7 +436,7 @@
   {
     "name": "start_agent",
     "title": "Start a new agent once its setup is done",
-    "description": "Start a new agent: its card's Start button. A new agent waits, stopped, until the connections it asked for are set up (list_agents shows its setup: what's still needed, each with its request) - go through those requests with the person first (list_requests, reply_to_request, answer_request). Refused while anything is still needed, saying what. Ends its setup for good; from then on set_agent changes its state.",
+    "description": "Start a new agent: its card's Start button. A new agent waits, stopped, for a person to start it. list_agents shows its setup - the connections it asked for and what's still needed, each with its request: go through those with the person first (list_requests, reply_to_request, answer_request). It still starts when some aren't done - the person may want to skip one, or one may not be doable - and the answer says what it's missing. Ends its setup for good; from then on set_agent changes its state.",
     "inputSchema": {
       "type": "object",
       "properties": {

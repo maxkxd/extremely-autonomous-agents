@@ -1151,6 +1151,14 @@ test('a rewrite keeps the old Charter; asked in the Engineer chat it needs the r
   const engineer = { agent: agent({ id: 'fleet-engineer', tiers }), runId: 'r_eng2', level: 0, now: () => Date.now(), fleet: async () => [], wake: (a: string) => void woken.push(a) };
   const read = await execute(engineer, { id: 'r1', name: 'engineer__read_agent', args: { agent_id: id } }, new Map());
   assert.ok(read.content.includes(first.trim().slice(-60)), 'read_agent gives the whole Charter');
+  assert.doesNotMatch(read.content, /What people have told it/, 'nothing yet');
+  // A person told it something (a task, and a note on an approval): read_agent shows it, as its direction.
+  exec("INSERT INTO tasks (agent_id, from_agent, task, created_at) VALUES (?, NULL, 'Use my Amazon account for the price checks', ?)", id, Date.now());
+  exec("INSERT INTO approvals (id, agent_id, run_id, tool, args, created_at, expires_at, status, note, decided_at) VALUES ('zz-pw-1', ?, 'r', 'gmail.send', '{}', 0, 0, 'rejected', 'Never email club members', ?)", id, Date.now());
+  const told = (await execute(engineer, { id: 'r2', name: 'engineer__read_agent', args: { agent_id: id } }, new Map())).content;
+  assert.match(told, /What people have told it lately.*must not go against any of it:\n- .*Task #\d+ from a person: Use my Amazon account[\s\S]*A person rejected gmail\.send, noting: Never email club members/);
+  exec("DELETE FROM tasks WHERE agent_id = ?", id);
+  exec("DELETE FROM approvals WHERE id = 'zz-pw-1'");
   const say = (byId: string, role: string) =>
     exec("INSERT INTO dm (agent_id, kind, body, at) VALUES ('fleet', 'you', ?, ?)", JSON.stringify({ kind: 'you', text: 'change it', by: byId, byId, role }), Date.now());
   const charter = `# CHARTER - Price Watch\n${'Full prices only, never club prices. '.repeat(10)}\n`;

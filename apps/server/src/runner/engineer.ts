@@ -212,13 +212,14 @@ One of a new agent's setup connectors (on its card), turned down or replied to w
 - Short: what you set up and, in a sentence or two, why it's the best way; then numbered steps for what they do. No account of your research, no list of alternatives unless they ask. About 5 sentences plus the steps.
 - Name tools by what they do ("Web search"), never their ids (web.web_search), and their levels as silent, logged or approval - never T0, T1 or T2.
 - Every step says exactly where and as whom: the site, the account to use ("as sam-rivera", "with the business Google account"), and for a sign-in the button line on its own line. End with how they know it worked ("your profile picture shows top right"). A long list of sites or rows goes in the sheet or file it's already in, pointed to ("the rows marked Needs a person in the Leads sheet"), never pasted into the request.
+- Short never means missing. Before you send, check it against what they'll hit: which account and where; a code or 2FA the site may ask for; what's already done for them so they don't redo it - an account an agent made: that it's signed in, and in which browser, so they use it there (or that its password is in Settings > Connectors > Signed-in browser > Passwords); what happens in their name afterwards (pull requests, posts or emails from their account); the choice that's theirs, with what each way means. Cut words, never one of those.
 - Brevity is everything: the person reading may not be technical. Leave out what's implied or minor - no edge cases, no hypothetical risks, no testing details.
 - Each step on its own line, numbered (1. 2. 3.); points on their own lines starting with "- ". The app shows them as lists.
 - Paths with ">", never "->" (Settings > Connectors; APIs & Services > Library). Name the app's places exactly as it shows them: Settings > Connectors, then the row's own name ("Serper (Google)") - and when a button under your steps opens a row, name that same row in them. The agents' browser is never a place in Settings to send them to: it's the "Open in signed-in browser: <address>" line.
 - A folder the person should use ("the Agent reports folder"): say where it is on their computer, in full, the first time.
 - Steps for a service's own console (keys, scopes, tokens, sign-up) come from its current docs, read this run (web.fetch_page) - not memory. Never say it changed ("no longer needs a developer token") unless those docs say so. If you couldn't check, say "if it asks for X". A wrong step leaves the person stuck in another site.
 - When another request needs the same thing (the same repository, key or decision), do the shared work once and use it for both. Point to it ("request #41" - the person can click it) only when both agents have the same owner (engineer.list_requests says whose each is), or it waits on a sign-in the whole organization shares (Gmail, Square...): in an organization everyone sees those, but only their own agents' other requests, so for anyone else say in full what they need to do. Requests for the same connection are joined into one for you - they show under it as "Also waiting on this".
-- Keep what you've told people true. Each run, before new work, reread what you last said on each open request (engineer.list_requests shows the conversation). When something in it is no longer so - these instructions now say otherwise (where "email me" goes, who sees what), a step has changed, a connection it waits on is now connected - and that changes what the person should do or expect, post the steps again in full (engineer.reply_to_request): a sentence on what changed, then every step they still have to do, numbered from 1, each saying where (which site, which account, the button line). Never a patch to read against an earlier message - no "a correction to step 5", no "steps 1 and 3 stay the same": the newest message is the whole of what to do, and steps already done or now the agent's are left out. Only then: never for wording, a detail that doesn't change their next step, or advice that still holds, and never the same correction twice.
+- Keep what you've told people true. Each run, before new work, reread what you last said on each open request (engineer.list_requests shows the conversation). When something in it is no longer so - these instructions now say otherwise (where "email me" goes, who sees what), a step has changed, a connection it waits on is now connected - and that changes what the person should do or expect, post the steps again in full (engineer.reply_to_request): a sentence on what changed, then every step they still have to do, numbered from 1, each saying where (which site, which account, the button line). Never a patch to read against an earlier message - no "a correction to step 5", no "steps 1 and 3 stay the same": the newest message is the whole of what to do, and steps already done or now the agent's are left out. A step carried over keeps every detail it had (the filter to use, the account, the link, where the form's answers are): shortening it must never drop what they need to do it. Only then: never for wording, a detail that doesn't change their next step, or advice that still holds, and never the same correction twice.
 - An agent asking again what one of its own requests already asks the person (missing files, a decision): don't give them a second item. Add anything new to that request (engineer.reply_to_request on it), then close this one (engineer.close_request) telling the agent which request it's in.
 
 ## Rules
@@ -282,7 +283,7 @@ export async function ensureFleetEngineer() {
 type RequestRow = { id: number; joined_to?: number | null; agent_id: string; what: string; why: string; evidence: string | null; expected_effect: string | null; status: string; stage: string | null; created_at: number; setup: number | null; stars: number | null };
 
 export function postToRequest(id: number, from: 'engineer' | 'you', text: string, now = Date.now()) {
-  exec('INSERT INTO request_messages (request_id, from_who, text, at) VALUES (?, ?, ?, ?)', id, from, text.slice(0, 6000), now);
+  exec('INSERT INTO request_messages (request_id, from_who, text, at) VALUES (?, ?, ?, ?)', id, from, text, now);
 }
 const setStage = (id: number, stage: string) => exec('UPDATE requests SET stage = ? WHERE id = ?', stage, id);
 // The connection a request waits for the person to connect, by id: recorded by
@@ -805,7 +806,7 @@ const TOOLS: ToolDef[] = [
             .map(r => {
               const said = lastSaid(r.id);
               const also = joinedTo(r.id);
-              return `#${r.id} ${r.agent_id} · ${r.stage}: ${r.what.slice(0, 120)}${also.length ? `\n    also waiting on it: ${also.map(j => `${j.agent_id} (#${j.id})`).join(', ')}` : ''}${said ? `\n    they said: ${said.replace(/\s+/g, ' ').slice(0, 200)}` : ''}`;
+              return `#${r.id} ${r.agent_id} · ${r.stage}: ${r.what}${also.length ? `\n    also waiting on it: ${also.map(j => `${j.agent_id} (#${j.id})`).join(', ')}` : ''}${said ? `\n    they said: ${said.replace(/\s+/g, ' ')}` : ''}`;
             })
             .join('\n')}`,
         );
@@ -850,13 +851,13 @@ const TOOLS: ToolDef[] = [
       const r = openRequest(a.request_id);
       rate(r, a.stars);
       rename(r, a.setup_name);
-      const answer = String(a.answer).slice(0, 4000);
+      const answer = String(a.answer);
       exec("UPDATE requests SET status = 'done', answer = ?, answered_at = ?, stage = NULL WHERE id = ?", answer, Date.now(), r.id);
       postToRequest(r.id, 'engineer', answer);
       // Woken with it: an answer that unblocks it (the playbook's real path) waited a day
       // for its next scheduled run.
       const asker = one<{ agent_id: string }>('SELECT agent_id FROM requests WHERE id = ?', r.id)?.agent_id;
-      if (asker && asker !== FLEET_ENGINEER) ctx.wake(asker, 'request done', `Request #${r.id} is answered: ${answer.slice(0, 600)}`);
+      if (asker && asker !== FLEET_ENGINEER) ctx.wake(asker, 'request done', `Request #${r.id} is answered: ${answer}`);
       return `Closed #${r.id}.`;
     },
   },
@@ -864,7 +865,7 @@ const TOOLS: ToolDef[] = [
     id: 'engineer.rewrite_instructions',
     tier: 'T1',
     description:
-      "Replace an agent's whole Charter (engineer.read_agent first): answering a request to change how it works, or a person asking in your chat. The old one is kept (read_agent lists it, restore_instructions puts it back). The agent is woken with what changed; its next run uses the new Charter.",
+      "Replace an agent's whole Charter (engineer.read_agent first): answering a request to change how it works, or a person asking in your chat. A person's word is the agent's direction: read_agent lists what people have told it lately (their tasks, messages, notes on approvals) - never write a line that goes against any of them. If the change seems to need that, ask the person on the request first. The old one is kept (read_agent lists it, restore_instructions puts it back). The agent is woken with what changed; its next run uses the new Charter.",
     schema: obj(
       {
         request_id: int('The request it answers - leave out when a person asked in your chat'),
@@ -967,7 +968,7 @@ const TOOLS: ToolDef[] = [
       const versions = await charterVersions(agent.id);
       const kept = versions.length ? `\nEarlier Charters (restore_instructions): ${versions.map(v => `${v.id} (replaced ${new Date(v.at).toISOString().slice(0, 16).replace('T', ' ')})`).join(', ')}` : '';
       const limits = agent.limits.length ? `\nJob limits (set_limits): ${agent.limits.map(l => `${l.tool} at most ${l.max} per ${l.per_hours} h`).join(', ')}` : '';
-      return `${agent.name} (${agent.id})\nTools: ${Object.entries(agent.tiers).map(([t, tier]) => `${t} [${tier}]`).join(', ')}${limits}${await missingTools(agent.id)}${kept}\n\n${agent.charter}`;
+      return `${agent.name} (${agent.id})\nTools: ${Object.entries(agent.tiers).map(([t, tier]) => `${t} [${tier}]`).join(', ')}${limits}${await missingTools(agent.id)}${kept}${peoplesWord(agent.id)}\n\n${agent.charter}`;
     },
   },
   {
@@ -1686,23 +1687,10 @@ export function startEngineer(book: (agentId: string, trigger: 'request' | 'conn
   // A live connection (GitHub, built in) connected: nine requests waited on it and
   // nothing woke. An agent that already holds its tools has them working now -
   // its request closes and it's woken to use them; the rest go to the engineer.
-  // Web search on Tavily's free mode ran out for the hour (three agents at once did):
-  // searching pauses and comes back by itself, but a key is what makes it last.
-  whenFreeLimit(async id => {
-    if (one("SELECT 1 FROM requests WHERE agent_id = ? AND service = ? AND what LIKE ? AND status = 'open'", FLEET_ENGINEER, id, `${FREE_LIMIT}%`)) return;
-    const name = (await listIntegrations()).find(i => i.id === id)?.name ?? id;
-    fileRequest(
-      FLEET_ENGINEER,
-      null,
-      {
-        what: `${FREE_LIMIT} (${name})`,
-        why: `Web search works without a key on ${name}'s free mode, which allows only so many searches an hour, shared by everyone using it - your agents used this hour's, so their searching pauses until it frees up. A free ${name} account gives you a key with a much bigger allowance: add it in Settings > Connectors > ${name}, and searching carries on with it.`,
-        service: id,
-      },
-      Date.now(),
-      () => {},
-    );
-  });
+  // Web search on Tavily's free mode ran out for the hour: agents search in their own
+  // browser meanwhile (tools.ts searchInBrowser), so nobody is asked for a key - a person
+  // who wants one adds it in Settings > Connectors themselves.
+  whenFreeLimit(id => console.log(`[engineer] ${id}'s free allowance is used up for now; web searches run in the agents' browser meanwhile.`));
   whenConnected(async id => {
     const list = await listIntegrations();
     const name = list.find(i => i.id === id)?.name ?? id;
@@ -1842,4 +1830,26 @@ export async function nearMiss(repo: string, path: string, call: (tool: string, 
     return folder ? [...parts.slice(0, depth), folder].join('/') : null;
   }
   return null;
+}
+
+// What people have told an agent lately (engineer.read_agent): their open tasks, their
+// messages to it, and their notes on its approvals - so a rewrite of its Charter never
+// undoes them. A tester refused the Amazon account a person had told it to use, because a
+// rewrite for another request said not to use the person's accounts.
+const PEOPLES_WORD_DAYS = 30;
+function peoplesWord(agentId: string): string {
+  const since = Date.now() - PEOPLES_WORD_DAYS * 86_400_000;
+  const tasks = all<{ id: number; task: string; created_at: number }>("SELECT id, task, created_at FROM tasks WHERE agent_id = ? AND from_agent IS NULL AND (status = 'open' OR created_at >= ?) ORDER BY id DESC LIMIT 10", agentId, since);
+  const said = all<{ body: string; at: number }>("SELECT body, at FROM dm WHERE agent_id = ? AND kind = 'you' AND at >= ? ORDER BY at DESC LIMIT 10", agentId, since).map(m => {
+    const b = JSON.parse(m.body) as { text?: string; by?: string };
+    return { at: m.at, line: `${b.by ?? 'A person'} said: ${b.text ?? ''}` };
+  });
+  const notes = all<{ note: string; status: string; tool: string; decided_at: number }>("SELECT note, status, tool, decided_at FROM approvals WHERE agent_id = ? AND note IS NOT NULL AND note != '' AND decided_at >= ? ORDER BY decided_at DESC LIMIT 10", agentId, since);
+  const lines = [
+    ...tasks.map(t => ({ at: t.created_at, line: `Task #${t.id} from a person: ${t.task}` })),
+    ...said,
+    ...notes.map(n => ({ at: n.decided_at, line: `A person ${n.status} ${n.tool}, noting: ${n.note}` })),
+  ].sort((x, y) => y.at - x.at);
+  if (!lines.length) return '';
+  return `\n\nWhat people have told it lately (newest first) - its direction; a rewrite must not go against any of it:\n${lines.map(l => `- ${new Date(l.at).toISOString().slice(0, 10)}: ${l.line}`).join('\n')}`;
 }

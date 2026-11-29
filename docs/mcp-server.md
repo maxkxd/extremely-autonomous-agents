@@ -187,7 +187,7 @@ apps use to decide what to auto-allow (`HINTS` in `runner/agency-mcp.ts`).
 | `give_task` | Logged | Give an agent a job (`tasks`, `from_agent` null = a person), and it runs | new |
 | `run_agent` | Logged | Run now, or message it | exists |
 | `set_agent` | Logged | An agent's goal, or its pause, stop or resume; when the whole agency holds it, says so | exists |
-| `start_agent` | Logged | A new agent's Start, as on its card: refused, saying what's still needed (each with its request), until its setup is done. `list_agents` shows each new agent's `setup`; `set_agent` can't skip it | new (2026-11-29) |
+| `start_agent` | Logged | A new agent's Start, as on its card. `list_agents` shows each new agent's `setup` (what's still needed, each with its request); it still starts when some aren't done - a request may be undoable or skipped on purpose - and the answer says what it's missing. `set_agent` active does the same | new (2026-11-29) |
 | `set_agency_state` | Logged | The whole agency's Resume / Standby / Stop, as on the dashboard; no state reads it. Admins only | new (2026-11-25) |
 
 ### The builder set

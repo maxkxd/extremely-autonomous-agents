@@ -185,7 +185,7 @@ export async function answerRequest(id: number, status: 'done' | 'rejected', ans
   const changed = exec(
     "UPDATE requests SET status = ?, answer = ?, answered_at = ? WHERE id = ? AND status = 'open'",
     status,
-    answer?.trim() ? answer.trim().slice(0, 4000) : null,
+    answer?.trim() || null,
     Date.now(),
     id,
   ).changes;
@@ -200,7 +200,7 @@ export async function answerRequest(id: number, status: 'done' | 'rejected', ans
   // that, the Agency Engineer too when the accounts are a new agent's.
   if (isAccountAsk(id)) await accountAskAnswered(id, status, (agent, trigger, task) => book(agent, trigger as 'request done', task));
   else if (asker && asker !== FLEET_ENGINEER) {
-    const note = answer?.trim() ? `: "${answer.trim().slice(0, 600)}"` : '';
+    const note = answer?.trim() ? `: "${answer.trim()}"` : '';
     book(asker, 'request done', status === 'done' ? `A person marked your request #${id} done${note}` : `A person turned down your request #${id}${note}`);
   }
   if (status === 'rejected') {

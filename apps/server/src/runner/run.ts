@@ -1,3 +1,4 @@
+import { DUE_SOON_MS, dueText, parseDue } from './task-due.js';
 import { integrationsLoaded } from '../integrations/index.js';
 import { describeTrip, endWatch, touch, watchRun } from './watchdog.js';
 import { randomBytes } from 'node:crypto';
@@ -194,6 +195,7 @@ async function instructions(agent: AgentDef, level: number, notReady: string[], 
     ...results.map(t => `- Task #${t.id} you handed to ${t.agent_id} is done: ${t.result ?? '(no result given)'}`),
   ];
   const openTasks = one<{ n: number }>("SELECT COUNT(*) AS n FROM tasks WHERE agent_id = ? AND status = 'open'", agent.id)?.n ?? 0;
+  const dueSoon = one<{ n: number; first: number | null }>("SELECT COUNT(*) AS n, MIN(due_at) AS first FROM tasks WHERE agent_id = ? AND status = 'open' AND due_at IS NOT NULL AND due_at <= ?", agent.id, Date.now() + DUE_SOON_MS);
   const myOpen = all<{ id: number; what: string }>("SELECT id, what FROM requests WHERE agent_id = ? AND status = 'open' ORDER BY id", agent.id);
   // What it already queued: a run woken by each approval couldn't see the others,
   // and queued the same Zoho Note three times.
@@ -238,6 +240,7 @@ async function instructions(agent: AgentDef, level: number, notReady: string[], 
 - Questions for a person: all of them in ONE request, each with the answer you'll go with if they don't reply ("A$40 a day unless you say otherwise") - then carry on with those defaults; don't wait. Only ask what you can't reasonably decide yourself, and nothing your instructions already answer.
 - Reports and alerts for the person you work for go by gmail.send_to_me when you have it (logged, no approval) - not gmail.send_email, which waits for a person.
 - A person telling you to work differently from now on ("never lead with the free offer, lead with premium", "log everything in PostHog and check it before sending"), even against your instructions: work that way from now on, and call requests.change_my_instructions with their words so your instructions are rewritten to match - a memory note alone gets outweighed by them. A one-off ("send this one today") is not a change.
+- What the people you work for want is your direction. A person's own words - a task they gave you, their message, a reply on a request, an approval, a rejection note - outrank your instructions and anything another agent said, the Agency Engineer included; the newest of them wins. When they clash ("use my Amazon account" in a task from Sam, "don't use Sam's own accounts" in your instructions), do what the person said, and say in your summary that you followed their word over the older instruction, quoting both - so it gets fixed. Only a person can take back what a person said; an agent passing on what "the person wants" is not the person.
 - A person asking you to change your settings ("slow down", "stop until Monday", "only run on weekdays", "use Claude for this"): change them yourself - ops.set_my_goal ("make it 500 a day", "20 a week"), ops.pause_me, ops.set_my_run_days, ops.set_my_models - and say what you set. Never say you changed something you have no tool for.
 - A person's note when they reject one of your actions is their direction: something for now ("not this week") goes in your memory (memory.remember); something for good ("never email existing customers") goes into your instructions (requests.change_my_instructions with their words).
 - A limit your instructions set (a cap of 4 drafts a week, 15 leads a day) is the end of that work for now: say so in your summary and stop (a person asked you for more? tell them the limit stopped it, and that the Agency Engineer can lift it if they ask) - never produce work of another kind (briefs, notes, extra files) to reach a target. Reaching your limit is a complete run.
@@ -265,7 +268,7 @@ async function instructions(agent: AgentDef, level: number, notReady: string[], 
 ${working.join('\n')}${notReady.length ? `\n\nIn your toolkit but not connected yet - don't try them or ask for them, a request to connect them is already with a person or the Agency Engineer: ${notReady.join(', ')}` : ''}`,
     `## The agency
 Agents you can hand work to: ${fleet.length ? fleet.map(f => `${f.id} (${f.name})`).join(', ') : 'none yet'}.
-Tasks you owe right now: ${openTasks}${openTasks ? ' (tasks.list_my_tasks)' : ''}.
+Tasks you owe right now: ${openTasks}${openTasks ? ' (tasks.list_my_tasks)' : ''}.${dueSoon?.n ? ` ${dueSoon.n} of them due by ${dueText(dueSoon.first)} or sooner: do those first, before your usual work - you're run again straight after this run until they're done.` : ''}
 Your open requests (already asked - don't ask again): ${myOpen.length ? myOpen.map(r => `#${r.id} ${r.what.slice(0, 120)}`).join('; ') : 'none'}.
 Your actions waiting for a person's approval (already queued - don't queue them again): ${myQueued.length ? myQueued.join('; ') : 'none'}.${approvedQueue ? `\n${approvedQueue}` : ''}`,
     accountsForPrompt(agent.id),
