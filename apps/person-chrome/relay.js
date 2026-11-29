@@ -880,6 +880,29 @@ export function createRelay(chromeApi, send, opts = {}) {
     onChange();
   }
 
+  // An agency that hasn't been reachable for a long time (a development server that was
+  // stopped, an agency moved to another port): nothing will ever close its agent tabs, so
+  // this does. Pages kept for the person ("Waiting on you") stay, as normal tabs of theirs.
+  // The pairing itself stays: if the agency comes back it connects again, with no tabs.
+  async function closeAgencyTabs(agency) {
+    await ready;
+    let closed = 0;
+    for (const [id, rec] of Object.entries(state.tabs)) {
+      if (rec.agency !== agency) continue;
+      const tabId = Number(id);
+      await quietDetach(tabId);
+      if (rec.groupKey === WAITING_KEY) {
+        await c.tabs.ungroup(tabId).catch(() => {});
+        continue;
+      }
+      closing.add(tabId);
+      await c.tabs.remove(tabId).then(() => closed++, () => closing.delete(tabId));
+    }
+    await forgetAgency(agency);
+    if (closed) console.log('[eaa]', agency, 'unreachable for a long time: closed', closed, 'of its agent tabs');
+    return closed;
+  }
+
   function agentTabCount(agency) {
     return Object.values(state.tabs).filter(r => agency == null || r.agency === agency).length;
   }
@@ -910,6 +933,7 @@ export function createRelay(chromeApi, send, opts = {}) {
     setPaused,
     isPaused: () => paused,
     forgetAgency,
+    closeAgencyTabs,
     agentTabCount,
     sweepRestored,
     saved: () => saving,

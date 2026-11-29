@@ -392,7 +392,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (sender.id !== chrome.runtime.id) return false;
   // A content script only ever pairs; the rest is the popup's.
   if (sender.tab) {
-    const ok = msg?.type === 'pair' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/browser\/connect(\?|#|$)/.test(sender.url || '');
+    const fromConnect = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/browser\/connect(\?|#|$)/.test(sender.url || '');
+    // The connect page the app opened in its own profile, now paired: that tab goes
+    // (each retry opened another, and they piled up).
+    if (fromConnect && msg?.type === 'closeConnectTab') {
+      chrome.tabs.remove(sender.tab.id).then(() => reply({ ok: true }), e => reply({ error: e?.message }));
+      return true;
+    }
+    const ok = msg?.type === 'pair' && fromConnect;
     if (!ok) {
       reply({ error: 'Not allowed from a page.' });
       return false;
@@ -405,8 +412,32 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   return true; // answers later
 });
 
+// When each paired agency was last reachable (chrome.storage.local, so a restart of the
+// browser or the worker doesn't reset it). One unreachable for ABANDON_MS has its agent
+// tabs closed (relay.closeAgencyTabs): nothing else ever would.
+const LAST_ONLINE_KEY = 'eaaLastOnline';
+const ABANDON_MS = 2 * 60 * 60_000;
+async function tidyUnreachable(now = Date.now()) {
+  const list = await pairings();
+  const { [LAST_ONLINE_KEY]: seen = {} } = await chrome.storage.local.get(LAST_ONLINE_KEY);
+  const next = {};
+  for (const p of list) {
+    const c = conns.get(p.url);
+    if (c?.state === 'online') next[p.url] = now;
+    else {
+      // First seen offline with nothing recorded: the clock starts now.
+      const last = typeof seen[p.url] === 'number' ? seen[p.url] : now;
+      next[p.url] = last;
+      if (now - last >= ABANDON_MS && relay.agentTabCount(p.url) > 0) await relay.closeAgencyTabs(p.url);
+    }
+  }
+  await chrome.storage.local.set({ [LAST_ONLINE_KEY]: next });
+}
+
 chrome.alarms.onAlarm.addListener(a => {
-  if (a.name === REVIVE_ALARM) void reviveAll();
+  if (a.name !== REVIVE_ALARM) return;
+  void reviveAll();
+  void tidyUnreachable().catch(e => console.error('[eaa] tidying an unreachable agency failed', e?.message));
 });
 chrome.alarms.create(REVIVE_ALARM, { periodInMinutes: 0.5 });
 

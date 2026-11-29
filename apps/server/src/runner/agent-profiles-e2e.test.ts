@@ -102,7 +102,7 @@ test("the server opens a new agents' profile itself: it pairs into its number an
   const args = procs[0].spawnargs;
   assert.ok(args.some(a => a.startsWith('--load-extension=')));
   assert.ok(!args.some(a => /remote-debugging/.test(a)), 'no debugging port');
-  assert.ok(args.some(a => a.includes('/browser/connect#eaa1:')), 'it started on the connect page');
+  assert.ok(args.some(a => a.includes('/browser/connect?close=1#eaa1:')), 'it started on the connect page');
   const listed = listBrowsers().find(b => b.n === n);
   assert.ok(listed?.online && listed.managed);
   assert.equal(listed!.name, `Agents' profile ${n}`);

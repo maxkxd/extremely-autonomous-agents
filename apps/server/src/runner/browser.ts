@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, extname, join, normalize, relative } from 'node:path';
 import { CdpPage, FRAME_BASE, KEYS, modifierBits, type Bounds, type CdpConn, type MouseButton, type MouseOpts, type Rect } from './cdp.js';
 import { browserConn, listBrowsers, managedProfile, onBrowserOffline, onBrowserOnline, type LinkedBrowser } from './browser-link.js';
-import { cantOpen, closeProfile, createProfile, failedRecently, openProfile, profilesAvailable, setOnlineSource } from './agent-profiles.js';
+import { cantOpen, closeProfile, closeUnconnectedProfiles, createProfile, failedRecently, openProfile, profilesAvailable, setOnlineSource } from './agent-profiles.js';
 import { decodePng, encodeGif } from './gif.js';
 import { checkUrl, isPrivateIp } from './net.js';
 import type { ToolImage } from './providers.js';
@@ -579,6 +579,10 @@ setInterval(() => {
       .catch(() => 0)
       .then(() => closeIdleProfile(n, sh))
       .catch(e => console.error(`[browser] Browser ${n}: closing it while idle failed:`, (e as Error).message));
+  // Agents' profiles open on this computer that never connected (closeUnconnectedProfiles).
+  void closeUnconnectedProfiles(n => [...kept.values(), ...keptOpen.values()].some(k => k.browser === n) || (fromBefore ?? []).some(k => k.browser === n)).catch(e =>
+    console.error('[browser] Closing agents\' profiles that never connected failed:', (e as Error).message),
+  );
 }, SWEEP_MS).unref();
 
 // What the Doctor and the Agency Engineer see of the browsers, and can clear (host.ts).

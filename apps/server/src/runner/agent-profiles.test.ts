@@ -4,10 +4,10 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { _testing, adoptProfileFolders, bundledBrowser, cantOpen, createProfile, forgetDisabledExtension, launchArgs, madeByEdge, openProfile, PROFILES_DIR } from './agent-profiles.js';
-import { browserConn, handleBrowserLinkUpgrade, linkReady, listBrowsers, managedProfile, pairCode, removeBrowser } from './browser-link.js';
+import { _testing, adoptProfileFolders, bundledBrowser, cantOpen, closeUnconnectedProfiles, createProfile, forgetDisabledExtension, launchArgs, madeByEdge, openProfile, PROFILES_DIR } from './agent-profiles.js';
+import { addManagedProfile, browserConn, handleBrowserLinkUpgrade, linkReady, listBrowsers, managedProfile, pairCode, removeBrowser } from './browser-link.js';
 import { one, resetDbForTests, run as exec } from './db.js';
 import { listPasswords, savePassword } from './passwords.js';
 
@@ -70,7 +70,7 @@ function fakeSpawn(exe: string, args: string[]) {
   queueMicrotask(() => onStart(s));
   return proc as any;
 }
-const connectLink = (s: Start) => s.args.find(a => a.includes('/browser/connect#'))?.replace(/^.*#/, '') ?? null;
+const connectLink = (s: Start) => s.args.find(a => a.includes('/browser/connect#') || a.includes('/browser/connect?close=1#'))?.replace(/^.*#/, '') ?? null;
 
 test('launch arguments: its own folder and the extension, never a debugging port', () => {
   const args = launchArgs('/data/browser-profiles/3', '/app/extension', 'http://127.0.0.1:5175/browser/connect#eaa1:x');
@@ -135,6 +135,37 @@ test("an extension the browser switched off as a developer extension is forgotte
   assert.deepEqual(Object.keys(after.extensions.settings).sort(), ['fine', 'store']);
   assert.deepEqual(Object.keys(after.protection.macs.extensions.settings).sort(), ['fine', 'store']);
   await forgetDisabledExtension(join(PROFILES_DIR, '..', 'no-such-profile')); // nothing there: nothing happens
+});
+
+test('another copy of the extension (the store one sync brought in) is forgotten before a start; other extensions stay', async () => {
+  const dir = join(PROFILES_DIR, '..', 'secure-prefs-copies');
+  mkdirSync(join(dir, 'Default'), { recursive: true });
+  const file = join(dir, 'Default', 'Secure Preferences');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      extensions: {
+        settings: {
+          ours: { location: 8, path: '/app/resources/extension', manifest: { name: 'EXTREMELY' }, disable_reasons: [] },
+          storeCopy: { location: 1, path: 'storeCopy\\0.2.1_0', manifest: { name: 'EXTREMELY' }, disable_reasons: [] },
+          unpacked: { location: 4, path: 'C:\\src\\extremely-autonomous-agents\\apps\\person-chrome' },
+          pdf: { location: 5, path: 'resources\\pdf', manifest: { name: 'PDF Viewer' } },
+          adBlock: { location: 1, path: 'x\\1.0', manifest: { name: 'Some Ad Blocker' } },
+        },
+      },
+      protection: { macs: { extensions: { settings: { ours: 'A', storeCopy: 'B', unpacked: 'C', pdf: 'D', adBlock: 'E' } } } },
+    }),
+  );
+  await forgetDisabledExtension(dir);
+  const after = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(Object.keys(after.extensions.settings).sort(), ['adBlock', 'ours', 'pdf']);
+  assert.deepEqual(Object.keys(after.protection.macs.extensions.settings).sort(), ['adBlock', 'ours', 'pdf']);
+});
+
+test('launch arguments: only the app\'s extension runs, and nothing syncs in', () => {
+  const args = launchArgs('/d', '/app/extension');
+  assert.ok(args.includes('--disable-extensions-except=/app/extension'));
+  assert.ok(args.includes('--disable-sync'));
 });
 
 let samWork = 0; // the person's own browser, paired before this update came
@@ -335,5 +366,26 @@ test('one already open with the extension on is left open (only waited for)', as
   } finally {
     _testing.setRunning(null);
     _testing.reset();
+  }
+});
+
+test("an agents' profile left open without its extension connecting is closed after a while; one with a kept page isn't", async () => {
+  await linkReady();
+  await addManagedProfile({ n: 91, dir: 'unconnected-91', name: "Agents' profile 91", kind: 'edge' });
+  await addManagedProfile({ n: 92, dir: 'unconnected-92', name: "Agents' profile 92", kind: 'edge' });
+  const closedDirs: string[] = [];
+  _testing.setCloser(async dir => (closedDirs.push(dir), true));
+  try {
+    const running = async (dir: string) => /unconnected-9[12]$/.test(dir);
+    const keptIn = (n: number) => n === 92;
+    const t0 = 5_000_000;
+    assert.deepEqual(await closeUnconnectedProfiles(keptIn, t0, running), []);
+    assert.deepEqual(await closeUnconnectedProfiles(keptIn, t0 + 29 * 60_000, running), []);
+    assert.deepEqual(await closeUnconnectedProfiles(keptIn, t0 + 31 * 60_000, running), [91]);
+    assert.deepEqual(closedDirs.map(d => basename(d)), ['unconnected-91']);
+    // Not running any more: nothing to close, and the clock is cleared.
+    assert.deepEqual(await closeUnconnectedProfiles(keptIn, t0 + 70 * 60_000, async () => false), []);
+  } finally {
+    _testing.setCloser(async () => false);
   }
 });

@@ -319,7 +319,7 @@ const UNSUPPORTED_DEVELOPER_EXTENSION = 1 << 24; // Chromium's disable_reason.h
 const offAsDeveloper = (reasons: unknown) =>
   (Array.isArray(reasons) ? reasons : [reasons]).some(r => (Number(r) & UNSUPPORTED_DEVELOPER_EXTENSION) !== 0);
 
-async function securePrefs(dir: string): Promise<{ file: string; prefs: Record<string, any>; off: string[] } | null> {
+async function securePrefs(dir: string): Promise<{ file: string; prefs: Record<string, any>; off: string[]; others: string[] } | null> {
   const file = join(dir, 'Default', 'Secure Preferences');
   let prefs: Record<string, any>;
   try {
@@ -328,25 +328,37 @@ async function securePrefs(dir: string): Promise<{ file: string; prefs: Record<s
     return null; // none yet, or unreadable: left to the browser
   }
   const settings: Record<string, any> = prefs.extensions?.settings ?? {};
-  return { file, prefs, off: Object.keys(settings).filter(id => settings[id]?.location === COMMAND_LINE && offAsDeveloper(settings[id]?.disable_reasons)) };
+  return {
+    file,
+    prefs,
+    off: Object.keys(settings).filter(id => settings[id]?.location === COMMAND_LINE && offAsDeveloper(settings[id]?.disable_reasons)),
+    others: Object.keys(settings).filter(id => settings[id]?.location !== COMMAND_LINE && otherCopy(settings[id])),
+  };
 }
+
+// Another copy of the EXTREMELY extension: the store's, which Edge's sync installs in
+// every profile signed in to the account. Two copies both pair, both drive tabs, and
+// race for every connect page; only the one the app loads belongs here.
+export const otherCopy = (s: any) => /\bEXTREMELY\b/i.test(String(s?.manifest?.name ?? '')) || /(^|\W)person-chrome\W*$/i.test(String(s?.path ?? ''));
 
 // Whether the browser has the extension switched off (read while it runs: it writes this at once).
 export async function extensionSwitchedOff(dir: string): Promise<boolean> {
   return !!(await securePrefs(dir))?.off.length;
 }
 
+// Also drops any other copy of the extension (otherCopy): the browser forgets it, and
+// --disable-extensions-except and --disable-sync keep it from running or coming back.
 export async function forgetDisabledExtension(dir: string) {
   const got = await securePrefs(dir);
-  if (!got?.off.length) return;
-  const { file, prefs, off } = got;
+  if (!got || (!got.off.length && !got.others.length)) return;
+  const { file, prefs, off, others } = got;
   const settings: Record<string, any> = prefs.extensions.settings;
-  for (const id of off) {
+  for (const id of [...off, ...others]) {
     delete settings[id];
     delete prefs.protection?.macs?.extensions?.settings?.[id];
   }
   await writeFile(file, JSON.stringify(prefs)).then(
-    () => log(`${dir}: the browser had switched the extension off; it loads again`),
+    () => log(`${dir}:${off.length ? ' the browser had switched the extension off; it loads again.' : ''}${others.length ? ` ${others.length} other copy of the extension removed.` : ''}`),
     e => logError(`could not write ${file}:`, errText(e)),
   );
 }
@@ -361,10 +373,13 @@ const FLAGS = [
   '--disable-renderer-backgrounding',
   '--disable-background-timer-throttling',
   '--disable-features=DisableLoadExtensionCommandLineSwitch,ExtensionDisableUnsupportedDeveloper,ExtensionsDisableUnsupportedDeveloperExtensions',
+  // A profile an agent signed in to the browser's account would otherwise sync the
+  // person's extensions in (a second EXTREMELY among them), and their bookmarks.
+  '--disable-sync',
 ];
 
 export function launchArgs(dir: string, ext: string, url?: string): string[] {
-  const args = [`--user-data-dir=${dir}`, `--load-extension=${ext}`, ...FLAGS, ...extraArgs, ...(url ? [url] : [])];
+  const args = [`--user-data-dir=${dir}`, `--load-extension=${ext}`, `--disable-extensions-except=${ext}`, ...FLAGS, ...extraArgs, ...(url ? [url] : [])];
   if (args.some(a => /remote-debugging/i.test(a))) throw new Error("An agents' profile never opens with a debugging port (Google refuses sign-in there).");
   return args;
 }
@@ -458,6 +473,31 @@ async function closeBrowserIn(dir: string, child?: ChildProcess, force = false):
 }
 let closeFn: (dir: string, child?: ChildProcess) => Promise<boolean> = closeBrowserIn;
 
+// An agents' profile running on this computer whose extension never comes online - one
+// started by an agency on another port (a development server), or whose extension is off
+// - only ever piles up connect pages. Seen running and offline on every sweep for
+// UNCONNECTED_MS, with nothing kept in it for the person, it's closed; it opens again
+// (and pairs) the next time an agent needs it. While one is being opened it's left alone.
+export let UNCONNECTED_MS = 30 * 60_000;
+const offlineSince = new Map<number, number>();
+export async function closeUnconnectedProfiles(keptIn: (n: number) => boolean, now = Date.now(), running: (dir: string) => Promise<boolean> = d => (runningFn ?? profileRunning)(d)): Promise<number[]> {
+  const closed: number[] = [];
+  for (const m of managedProfiles()) {
+    const dir = join(PROFILES_DIR, m.dir);
+    if (source.isOnline(m.n) || opening.has(m.n) || keptIn(m.n) || !(await running(dir))) {
+      offlineSince.delete(m.n);
+      continue;
+    }
+    const since = offlineSince.get(m.n) ?? now;
+    offlineSince.set(m.n, since);
+    if (now - since < UNCONNECTED_MS) continue;
+    offlineSince.delete(m.n);
+    log(`browser ${m.n} has been open for ${Math.round((now - since) / 60_000)} min without its extension connecting; closing it`);
+    if (await closeFn(dir, children.get(m.n))) closed.push(m.n);
+  }
+  return closed;
+}
+
 // Closes agents' profile n (asked first, forced after CLOSE_MS): browser.ts, once it has
 // had nothing to do for a while. It opens again by itself the next time an agent needs it.
 export async function closeProfile(n: number): Promise<boolean> {
@@ -546,7 +586,7 @@ async function openNow(n: number): Promise<void> {
   await letSandboxRead(exe);
   const name = kind === 'edge' ? 'Edge' : 'Chromium';
   const deadline = Date.now() + openMs;
-  const connectUrl = () => connectPageUrl(pairCode({ browser: n, local: true }).link);
+  const connectUrl = () => connectPageUrl(pairCode({ browser: n, local: true }).link, { close: true });
 
   const isRunning = async () => alive(children.get(n)) || (await (runningFn ?? profileRunning)(dir));
   // Open with the extension switched off: closed, to open again with it on.

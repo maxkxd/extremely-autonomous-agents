@@ -611,7 +611,9 @@ function openDefaultBrowser(url: string) {
 }
 
 // The loopback connect page for a pairing link (contract: Pairing).
-export const connectPageUrl = (link: string) => `http://127.0.0.1:${linkPort()}/browser/connect#${link}`;
+// close: a page the app opened in an agents' profile, which the extension closes once paired
+// (each retry opened another, and they piled up). One the person opened stays, to say so.
+export const connectPageUrl = (link: string, o: { close?: boolean } = {}) => `http://127.0.0.1:${linkPort()}/browser/connect${o.close ? '?close=1' : ''}#${link}`;
 
 export function openConnectPage(link: string) {
   if (typeof link !== 'string' || link.length > 4000 || !/^eaa1:[A-Za-z0-9_-]+$/.test(link)) throw new Error("That isn't a pairing link.");

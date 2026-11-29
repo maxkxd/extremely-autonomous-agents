@@ -423,6 +423,21 @@ test('forgetAgency lets its tabs go and keeps the other agency\'s', async () => 
   assert.equal(relay.agentTabCount(B), 1);
 });
 
+test("closeAgencyTabs closes a gone agency's agent tabs, leaves its kept pages as the person's, and keeps the other agency's", async () => {
+  const { f, relay, call } = await setup(createRelay);
+  await call(A, 'Target.createTarget', { url: 'https://example.com/' }); // t:100
+  await call(A, 'Target.attachToTarget', { targetId: 't:100' });
+  await call(A, 'Target.createTarget', { url: 'https://kept.example.com/' }); // t:101
+  await call(A, 'EAA.groupTab', { targetId: 't:101', key: 'waiting', title: 'Waiting on you', color: 'orange', collapsed: false });
+  await call(B, 'Target.createTarget', { url: 'https://other.example.com/' }); // t:102
+  assert.equal(await relay.closeAgencyTabs(A), 1);
+  assert.ok(!f.tabs.has(100), 'its agent tab is closed');
+  assert.ok(f.tabs.has(101), 'its kept page stays open');
+  assert.ok(f.tabs.has(102), "the other agency's tab is untouched");
+  assert.equal(relay.agentTabCount(A), 0);
+  assert.equal(relay.agentTabCount(B), 1);
+});
+
 test('fileUrl makes file URLs for Windows and other paths', () => {
   assert.equal(fileUrl('C:\\Users\\test\\Downloads\\a b.pdf'), 'file:///C:/Users/test/Downloads/a%20b.pdf');
   assert.equal(fileUrl('/home/test/Downloads/x#1.zip'), 'file:///home/test/Downloads/x%231.zip');

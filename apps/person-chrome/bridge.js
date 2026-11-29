@@ -22,6 +22,7 @@
     if (res.ok) {
       body().dataset.eaa = 'paired';
       window.postMessage({ eaa: 'paired', agency: res.agency || '', browser: res.browser ?? null }, location.origin);
+      if (closeAfter) setTimeout(() => chrome.runtime.sendMessage({ type: 'closeConnectTab' }, () => void chrome.runtime.lastError), 1500);
     } else {
       body().dataset.eaa = 'error:' + res.error;
       window.postMessage({ eaa: 'error', error: res.error }, location.origin);
@@ -29,6 +30,8 @@
   };
   // No code: a used tab reloaded. The page says that itself (and how it ended).
   if (!link.startsWith('eaa1:')) return;
+  // Opened by the app in an agents' profile: closed once paired, so retries don't pile up.
+  const closeAfter = new URLSearchParams(location.search).get('close') === '1';
   // The code works once: a reload mustn't try it again.
   history.replaceState(null, '', location.pathname);
   body().dataset.eaa = 'pairing';
