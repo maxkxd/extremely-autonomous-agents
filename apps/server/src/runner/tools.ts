@@ -372,8 +372,8 @@ const BUILTIN: ToolDef[] = [
     schema: obj(
       {
         what: str("Its title: what you need, in 10 words or fewer, with what it's for, so it makes sense on its own - \"Sign in to Facebook so I can read the two groups\", not \"A request\". The details go in why."),
-        why: str('Why: what it lets you do'),
-        evidence: str('What you tried, or what shows you need it'),
+        why: str('Why: what it lets you do, in a sentence or two. The person reads it.'),
+        evidence: str("What you tried, or what shows you need it, in a few short lines. A long list (sites, rows, repositories) goes in your sheet or files: say where, don't paste it. The Agency Engineer turns this into the person's steps."),
         expected_effect: str('What changes once you have it'),
       },
       ['what', 'why'],

@@ -825,3 +825,24 @@ test('no password box: the agent says how the site signs in, is never handed a p
   await runEnded('r-nopw-1');
   await __setBrowserConnForTest(42, null);
 });
+
+test("a request's sign-in button with no browser number opens the browser its agent works in, not the first one online", async () => {
+  const edge = new FakeBrowser();
+  const agents = new FakeBrowser();
+  await __setBrowserConnForTest(31, edge, 'Edge');
+  await __setBrowserConnForTest(32, agents, "Agents' profile 32");
+  // The agent works in browser 32; the Agency Engineer asks the person to sign in to GitHub there.
+  const c = ctx('r-btn-1', agent('zz-ext-btn', 'Directory Submitter'));
+  await call('open', { url: 'https://example.com/', browser: 32 }, c);
+  await runEnded('r-btn-1');
+  exec("INSERT INTO requests (id, agent_id, what, why, created_at, status) VALUES (931, 'zz-ext-btn', 'Sign in to GitHub in my browser', 'For the awesome-lists', 0, 'open')");
+  const before = [edge.of('Target.createTarget').length, agents.of('Target.createTarget').length];
+  assert.equal(await showKeptPage(931, { url: 'https://github.com/login' }), 'opened');
+  assert.equal(edge.of('Target.createTarget').length, before[0], 'not in Edge, the first one online');
+  assert.equal(agents.of('Target.createTarget').length, before[1] + 1, "in the agent's own browser");
+  // A number on the line still wins.
+  assert.equal(await showKeptPage(931, { url: 'https://github.com/login', browser: 31 }), 'opened');
+  assert.equal(edge.of('Target.createTarget').length, before[0] + 1);
+  await __setBrowserConnForTest(31, null);
+  await __setBrowserConnForTest(32, null);
+});

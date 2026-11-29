@@ -1125,7 +1125,8 @@ export async function showKeptPage(request: number, button?: { url?: string; bro
     if (w) return offline(w);
     const own = /Open in signed-in browser:\s*(https?:\/\/\S+)/.exec(one<{ evidence: string | null }>('SELECT evidence FROM requests WHERE id = ?', request)?.evidence ?? '')?.[1];
     if (button?.url && button.url !== own) {
-      await openPersonTab(button.browser, button.url);
+      const n = buttonBrowser(request, button.browser);
+      await openPersonTab(n, button.url);
       return 'opened';
     }
     if (!own) throw new Error('There is no page to open for this.');
@@ -1144,6 +1145,24 @@ export async function showKeptPage(request: number, button?: { url?: string; bro
     await keptPageLost(k, 'its tab was no longer there');
     return 'gone';
   }
+}
+
+// Which browser a request's "Open in signed-in browser" button opens when its line names
+// none (the Agency Engineer writes it by hand: "sign in once"). The one the request's agent
+// works in, else the Engineer's, else the usual first usable one - and then both of them
+// work in it, so the sign-in the person makes there is the one they check and use.
+// Before, it opened the first browser online (the person's own Edge, say) while the
+// Engineer checked another, and told them three times they weren't signed in.
+function buttonBrowser(request: number, named?: number): number | undefined {
+  const usable = (n: number | undefined) => n != null && pairedBrowsers().some(b => b.n === n && (connOf(n) || (b.managed && !cantOpen(n))));
+  const agent = one<{ agent_id: string }>('SELECT agent_id FROM requests WHERE id = ?', request)?.agent_id;
+  let n = typeof named === 'number' ? named : [agent ? lastUsed.get(agent) : undefined, lastUsed.get(FLEET_ENGINEER)].find(usable);
+  n ??= pairedBrowsers().find(b => connOf(b.n))?.n ?? pairedBrowsers().find(b => b.managed && !cantOpen(b.n))?.n;
+  if (n != null) {
+    if (agent) lastUsed.set(agent, n);
+    lastUsed.set(FLEET_ENGINEER, n);
+  }
+  return n;
 }
 
 // An open request whose button points at a page nothing keeps any more: closed as lost,
