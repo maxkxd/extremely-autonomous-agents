@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, extname, join, normalize, relative } from 'node:path';
 import { CdpPage, FRAME_BASE, KEYS, modifierBits, type Bounds, type CdpConn, type MouseButton, type MouseOpts, type Rect } from './cdp.js';
 import { browserConn, listBrowsers, managedProfile, onBrowserOffline, onBrowserOnline, type LinkedBrowser } from './browser-link.js';
-import { cantOpen, createProfile, failedRecently, openProfile, profilesAvailable, setOnlineSource } from './agent-profiles.js';
+import { cantOpen, closeProfile, createProfile, failedRecently, openProfile, profilesAvailable, setOnlineSource } from './agent-profiles.js';
 import { decodePng, encodeGif } from './gif.js';
 import { checkUrl, isPrivateIp } from './net.js';
 import type { ToolImage } from './providers.js';
@@ -548,9 +548,37 @@ async function closeStrayPages(n: number, sh: Shared) {
   return stray.length;
 }
 
+// An agents' profile the app opened stays open after its work (and after the app quits),
+// so every one an agent ever used piled up on the person's screen. One with nothing to
+// do for IDLE_CLOSE_MS is closed: no run using it, no agent tab, nothing kept for the
+// person or by an agent (keep_open), and no tab in a person's hands. It opens again by
+// itself the next time an agent needs it. A person's own browser is never closed.
+export let IDLE_CLOSE_MS = 30 * 60_000;
+export const __setIdleCloseForTest = (ms: number) => void (IDLE_CLOSE_MS = ms);
+const idleSince = new Map<number, number>();
+export function profileIdle(n: number, sh: Pick<Shared, 'runs' | 'opening'>, live: Set<string>, personHolding: boolean) {
+  return !!managedProfile(n) && sh.runs.size === 0 && sh.opening === 0 && live.size === 0 && !personHolding;
+}
+export async function closeIdleProfile(n: number, sh: Shared, now = Date.now(), close: (n: number) => Promise<boolean> = closeProfile) {
+  if (!profileIdle(n, sh, liveTargets(n), held.size > 0)) {
+    idleSince.delete(n);
+    return false;
+  }
+  const since = idleSince.get(n) ?? now;
+  idleSince.set(n, since);
+  if (now - since < IDLE_CLOSE_MS) return false;
+  idleSince.delete(n);
+  console.log(`[browser] Browser ${n}: nothing has used it for ${Math.round((now - since) / 60_000)} min; closing it`);
+  return close(n);
+}
+
 const SWEEP_MS = 5 * 60_000;
 setInterval(() => {
-  for (const [n, sh] of shared) void closeStrayPages(n, sh).catch(() => 0);
+  for (const [n, sh] of shared)
+    void closeStrayPages(n, sh)
+      .catch(() => 0)
+      .then(() => closeIdleProfile(n, sh))
+      .catch(e => console.error(`[browser] Browser ${n}: closing it while idle failed:`, (e as Error).message));
 }, SWEEP_MS).unref();
 
 // What the Doctor and the Agency Engineer see of the browsers, and can clear (host.ts).

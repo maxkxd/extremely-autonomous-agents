@@ -8,6 +8,12 @@
 (() => {
   if (location.pathname !== '/browser/connect') return;
   if (!/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return;
+  // Two copies of the extension in one browser (the one the app loads and one from the
+  // store, which Edge's sync brings into every profile signed in to the account) both
+  // run here. The first takes the code; the other stays out of it, rather than finding
+  // the address emptied and telling the page "Not connected" while the first pairs.
+  if (document.documentElement.dataset.eaaBridge) return;
+  document.documentElement.dataset.eaaBridge = chrome.runtime.id;
   document.documentElement.dataset.eaaExtension = chrome.runtime.getManifest().version;
 
   const link = decodeURIComponent(location.hash.replace(/^#/, '')).trim();
@@ -21,10 +27,8 @@
       window.postMessage({ eaa: 'error', error: res.error }, location.origin);
     }
   };
-  if (!link.startsWith('eaa1:')) {
-    tell({ error: 'This page has no pairing link. Press Connect a browser in EXTREMELY again.' });
-    return;
-  }
+  // No code: a used tab reloaded. The page says that itself (and how it ended).
+  if (!link.startsWith('eaa1:')) return;
   // The code works once: a reload mustn't try it again.
   history.replaceState(null, '', location.pathname);
   body().dataset.eaa = 'pairing';

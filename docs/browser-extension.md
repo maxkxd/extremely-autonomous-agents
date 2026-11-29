@@ -5,7 +5,8 @@ Agents browse in Chrome or Edge, through the EXTREMELY extension (`apps/person-c
 - **Connecting:** the person installs the extension, then pairs it with an agency in **Connectors > Browser**. Agents' profiles pair themselves.
 - **Which profile:** any profile works, their everyday one or one made for agents. Each paired browser profile is one **browser**, numbered 1, 2, 3… in the agency where it was paired.
 - **Tab groups:** agents work in tabs the extension opens in a **collapsed tab group per run**, titled with the agent's name.
-- **Closing:** the tabs close when the run ends, unless the agent keeps one open or one is kept for a person's request.
+- **Closing:** the tabs close when the run ends, unless the agent keeps one open or one is kept for a person's request. An agents' profile with nothing to do for 30 minutes (no run, no agent tab, nothing kept, no tab in a person's hands) is closed, and opens again when an agent needs it.
+- **Two copies in one browser** (the app's and the store's, which Edge sync brings into every profile signed in to the account): the first to see the connect page takes the code; the other leaves it alone.
 - **The person's tabs:** the extension never reads, attaches to or closes them.
 - **Pages for the person:** a page kept for a person (a CAPTCHA, a code, Google's sign-in) is a normal tab in that same browser, with the debugger detached. Google, Cloudflare and hCaptcha see an untouched browser.
 

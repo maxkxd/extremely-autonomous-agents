@@ -458,6 +458,17 @@ async function closeBrowserIn(dir: string, child?: ChildProcess, force = false):
 }
 let closeFn: (dir: string, child?: ChildProcess) => Promise<boolean> = closeBrowserIn;
 
+// Closes agents' profile n (asked first, forced after CLOSE_MS): browser.ts, once it has
+// had nothing to do for a while. It opens again by itself the next time an agent needs it.
+export async function closeProfile(n: number): Promise<boolean> {
+  const m = managedProfile(n);
+  if (!m) return false;
+  const ok = await closeFn(join(PROFILES_DIR, m.dir), children.get(n));
+  if (ok) log(`closed browser ${n}: nothing was using it`);
+  else logError(`browser ${n} couldn't be closed`);
+  return ok;
+}
+
 // --- Opening one, and waiting for it to come online -------------------------------------------
 
 // Whether a browser is online, and news of one coming online. The link by default;
