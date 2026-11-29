@@ -684,8 +684,15 @@ function settle(ok, text) {
   p.hidden = false;
   // The code is spent either way; keep it out of the address bar and history.
   history.replaceState(null, '', location.pathname);
+  // A reload (Edge waking a sleeping tab, a restored session, F5) comes back without the
+  // code: the tab remembers how it ended, so it doesn't then say it isn't connected.
+  try { sessionStorage.setItem('eaa-result', JSON.stringify({ ok, text })); } catch {}
+  show(ok ? 'Connected' : 'Not connected', ok ? 'float' : 'still', text);
+}
+function show(word, cls, text) {
+  settled = true;
   p.textContent = text;
-  heading(ok ? 'Connected' : 'Not connected', ok ? 'float' : 'still');
+  heading(word, cls);
 }
 function check() {
   const v = document.body.dataset.eaa || '';
@@ -701,7 +708,14 @@ addEventListener('message', e => {
   if (e.data.eaa === 'paired') settle(true, 'This browser is connected. You can close this tab.');
   else if (e.data.eaa === 'error') settle(false, String(e.data.error || "The extension couldn't connect."));
 });
-if (!location.hash.startsWith('#eaa1:')) settle(false, 'This page has no pairing code. Press Connect a browser again.');
+if (!location.hash.startsWith('#eaa1:')) {
+  let before = null;
+  try { before = JSON.parse(sessionStorage.getItem('eaa-result') || 'null'); } catch {}
+  if (before && typeof before.text === 'string') show(before.ok ? 'Connected' : 'Not connected', before.ok ? 'float' : 'still', before.text);
+  // No code and nothing remembered: a used or old tab, which says nothing about whether
+  // this browser is connected. EXTREMELY's Browsers list says that.
+  else show('Link used', 'still', 'This connect link has been used or has expired, so there is nothing to do here. You can close this tab. To connect a browser, press Connect a browser in EXTREMELY.');
+}
 check();
 // No extension: this browser's store (Edge has its own; other Chromium browsers use
 // Chrome's), and the other one for anyone it guessed wrong.
