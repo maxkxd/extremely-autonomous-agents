@@ -1156,7 +1156,9 @@ test('a rewrite keeps the old Charter; asked in the Engineer chat it needs the r
   exec("INSERT INTO tasks (agent_id, from_agent, task, created_at) VALUES (?, NULL, 'Use my Amazon account for the price checks', ?)", id, Date.now());
   exec("INSERT INTO approvals (id, agent_id, run_id, tool, args, created_at, expires_at, status, note, decided_at) VALUES ('zz-pw-1', ?, 'r', 'gmail.send', '{}', 0, 0, 'rejected', 'Never email club members', ?)", id, Date.now());
   const told = (await execute(engineer, { id: 'r2', name: 'engineer__read_agent', args: { agent_id: id } }, new Map())).content;
-  assert.match(told, /What people have told it lately.*must not go against any of it:\n- .*Task #\d+ from a person: Use my Amazon account[\s\S]*A person rejected gmail\.send, noting: Never email club members/);
+  assert.match(told, /What people have told it lately.*must not go against any of it:\n- /);
+  assert.match(told, /\n- [\d-]+: Task #\d+ from a person: Use my Amazon account/);
+  assert.match(told, /\n- [\d-]+: A person rejected gmail\.send, noting: Never email club members/);
   exec("DELETE FROM tasks WHERE agent_id = ?", id);
   exec("DELETE FROM approvals WHERE id = 'zz-pw-1'");
   const say = (byId: string, role: string) =>
