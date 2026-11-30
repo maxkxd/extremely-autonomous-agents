@@ -58,16 +58,28 @@ function shrinkJson(tool: string, text: string): string | null {
     if (fits(v)) break;
     v = clip(v, max);
   }
+  // Whole items off, found by halving (a few dozen serialisations, not one per item): from
+  // the end of a list on its own, the oldest end of the biggest list in an object.
   while (!fits(v)) {
-    if (Array.isArray(v)) {
-      if (!v.length) return null;
-      v.pop();
-    } else {
-      const lists = Object.values(v as Record<string, unknown>).filter((x): x is unknown[] => Array.isArray(x) && x.length > 0);
-      if (!lists.length) return null;
-      lists.sort((a, b) => JSON.stringify(b).length - JSON.stringify(a).length)[0].shift();
+    const top = Array.isArray(v);
+    const lists = top ? [v as unknown[]] : Object.values(v as Record<string, unknown>).filter((x): x is unknown[] => Array.isArray(x) && x.length > 0);
+    if (!lists.length || !lists[0].length) return null;
+    const list = top ? lists[0] : lists.reduce((a, b) => (a.length >= b.length ? a : b));
+    const all = [...list];
+    const keep = (k: number) => list.splice(0, list.length, ...(top ? all.slice(0, k) : all.slice(all.length - k)));
+    let lo = 0;
+    let hi = all.length - 1; // at least one goes
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      keep(mid);
+      dropped += all.length - mid;
+      const ok = fits(v);
+      dropped -= all.length - mid;
+      if (ok) lo = mid;
+      else hi = mid - 1;
     }
-    dropped++;
+    keep(lo);
+    dropped += all.length - lo;
   }
   return JSON.stringify(finish(v), null, indent);
 }

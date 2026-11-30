@@ -29,9 +29,10 @@ export const dueText = (t: number | null | undefined) => (t ? new Date(t).toISOS
 // Whether its open, soon-due tasks call for a run now (its last run ended, and it is
 // still finishing some of them).
 export function dueTasksHurry(agentId: string, now = Date.now()): boolean {
-  const due = one<{ n: number }>("SELECT COUNT(*) AS n FROM tasks WHERE agent_id = ? AND status = 'open' AND due_at IS NOT NULL AND due_at <= ?", agentId, now + DUE_SOON_MS)?.n ?? 0;
-  if (!due) return false;
-  const runs = all<{ started_at: number }>("SELECT started_at FROM runs WHERE agent_id = ? AND status != 'running' ORDER BY started_at DESC LIMIT ?", agentId, NO_PROGRESS_RUNS);
+  const due = one<{ n: number; given: number | null }>("SELECT COUNT(*) AS n, MIN(created_at) AS given FROM tasks WHERE agent_id = ? AND status = 'open' AND due_at IS NOT NULL AND due_at <= ?", agentId, now + DUE_SOON_MS);
+  if (!due?.n) return false;
+  // Only runs since those tasks were given count: earlier ones never had them to do.
+  const runs = all<{ started_at: number }>("SELECT started_at FROM runs WHERE agent_id = ? AND status != 'running' AND started_at >= ? ORDER BY started_at DESC LIMIT ?", agentId, due.given ?? 0, NO_PROGRESS_RUNS);
   if (runs.length < NO_PROGRESS_RUNS) return true;
   const since = runs[runs.length - 1].started_at;
   return (one<{ n: number }>("SELECT COUNT(*) AS n FROM tasks WHERE agent_id = ? AND status = 'done' AND done_at >= ?", agentId, since)?.n ?? 0) > 0;

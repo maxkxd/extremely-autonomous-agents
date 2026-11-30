@@ -871,17 +871,17 @@ export function rateLimitPause(message: string): number | null {
 // shared by everyone): the same search in the agent's own browser, as a person would -
 // no key, nothing for anyone to do. DuckDuckGo's plain results page reads cleanly.
 async function searchInBrowser(args: Record<string, unknown>, ctx: RunCtx): Promise<string | null> {
-  const open = find('signed_in_browser.open');
   const q = String(args.query ?? '').trim();
-  if (!open || !q) return null;
+  // Only for an agent that holds the browser, and as its own browser step (its checks,
+  // limits and record), never around them.
+  if (!q || !ctx.agent.tiers?.['signed_in_browser.open']) return null;
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
-  try {
-    const page = await open.impl({ url }, ctx);
-    return `(Web search's allowance is used up for now, so this search ran in your browser: ${url}. Open a result with signed_in_browser.open or web.fetch_page.)\n\n${page}`;
-  } catch (e) {
-    console.error('[tools] Searching in the browser instead failed:', (e as Error).message);
+  const r = await execute(ctx, { id: `search-${ctx.now()}`, name: 'signed_in_browser__open', args: { url } }, new Map([['signed_in_browser__open', 'signed_in_browser.open']]));
+  if (r.error) {
+    console.error('[tools] Searching in the browser instead failed:', r.content.slice(0, 300));
     return null;
   }
+  return `(Web search's allowance is used up for now, so this search ran in your browser: ${url}. Open a result with signed_in_browser.open or web.fetch_page.)\n\n${r.content}`;
 }
 const serviceOf = (id: string) => id.split('.')[0];
 // What a limit pauses: a service's tools together - but the web tools each on its

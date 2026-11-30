@@ -556,11 +556,16 @@ async function closeStrayPages(n: number, sh: Shared) {
 export let IDLE_CLOSE_MS = 30 * 60_000;
 export const __setIdleCloseForTest = (ms: number) => void (IDLE_CLOSE_MS = ms);
 const idleSince = new Map<number, number>();
+// When a page was last opened in it for a person (a request's sign-in button, Open a page):
+// a tab handed to them is no agent's, so without this a profile could be closed as idle
+// in the middle of their sign-in.
+const personOpenedAt = new Map<number, number>();
+export const __personOpenedForTest = (n: number, at: number) => void personOpenedAt.set(n, at);
 export function profileIdle(n: number, sh: Pick<Shared, 'runs' | 'opening'>, live: Set<string>, personHolding: boolean) {
   return !!managedProfile(n) && sh.runs.size === 0 && sh.opening === 0 && live.size === 0 && !personHolding;
 }
 export async function closeIdleProfile(n: number, sh: Shared, now = Date.now(), close: (n: number) => Promise<boolean> = closeProfile) {
-  if (!profileIdle(n, sh, liveTargets(n), held.size > 0)) {
+  if (!profileIdle(n, sh, liveTargets(n), held.size > 0) || now - (personOpenedAt.get(n) ?? 0) < IDLE_CLOSE_MS) {
     idleSince.delete(n);
     return false;
   }
@@ -1210,6 +1215,7 @@ export async function openPersonTab(raw: unknown, url: string) {
   try {
     const { targetId } = await sh.cdp.send<{ targetId: string }>('Target.createTarget', { url: checkUrl(url).toString(), background: false, eaaGroup: WAITING });
     await sh.cdp.send('Target.activateTarget', { targetId }).catch(() => {});
+    if (n != null) personOpenedAt.set(n, Date.now());
     await sh.cdp.send('EAA.releaseTab', { targetId }).catch(e => console.error(`[browser] Browser ${n}: handing the opened tab to the person failed:`, (e as Error).message));
     return targetId;
   } finally {

@@ -99,7 +99,8 @@ async function listFiles(token: string | undefined, q: string, max: number, page
   if (got.incompleteSearch && corpora === 'allDrives' && !pageToken) {
     const mine = await listFiles(token, q, max, undefined, 'user').catch(() => ({ files: [] as File[] }));
     const seen = new Set((got.files ?? []).map(f => f.id));
-    got.files = [...(got.files ?? []), ...(mine.files ?? []).filter(f => !seen.has(f.id))].slice(0, max);
+    // The ones it was missing first: a full page from Google would otherwise push them all off.
+    got.files = [...(mine.files ?? []).filter(f => !seen.has(f.id)), ...(got.files ?? [])].slice(0, max);
   }
   return got;
 }

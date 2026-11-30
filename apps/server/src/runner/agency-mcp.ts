@@ -30,6 +30,7 @@ import type { Tier } from '../catalog.js';
 import { FLEET_ENGINEER, loadAgent, type AgentDef } from './agent.js';
 import { agencyHoldNote, answerRequest, personWrites, setAgencyState } from './api.js';
 import { setups, type AgentSetup } from './setup.js';
+import { clearResume } from './selfsettings.js';
 import { decideApproval } from './approvals.js';
 import { startOfDay } from './clock.js';
 import { DOCTOR } from './doctor.js';
@@ -562,6 +563,7 @@ const TOOLS: Tool[] = [
         const setup = state === 'stopped' ? undefined : (await setups())[agentId];
         if (setup && !setup.ready) early = startedEarlyText(meta.name, setup);
         exec('UPDATE agent_state SET state = ?, updated_at = ? WHERE agent_id = ?', state, now, agentId);
+        clearResume(agentId);
         if (state === 'stopped') abortRun(agentId);
         if (state === 'active') exec('UPDATE agent_state SET fail_streak = 0, backoff_until = NULL WHERE agent_id = ?', agentId);
         // Same as POST /api/runner/agent: leaving stopped ends setup so the card
@@ -587,6 +589,7 @@ const TOOLS: Tool[] = [
       if (!setup) return `${meta.name} isn't waiting to be started (it's ${st.state}): set_agent changes its state.${st.state !== 'active' ? agencyHoldNote() : ''}`;
       const now = Date.now();
       exec("UPDATE agent_state SET state = 'active', setup = NULL, fail_streak = 0, backoff_until = NULL, updated_at = ? WHERE agent_id = ?", now, agentId);
+      clearResume(agentId); // a person starting it overrides a pause it set itself
       const goals = await goalLine(agentId, false);
       return `${meta.name} is started: active.${goals ? ` ${sentence(goals)}` : ''}${setup.ready ? '' : startedEarlyText(meta.name, setup)}${agencyHoldNote()}`;
     },

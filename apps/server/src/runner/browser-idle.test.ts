@@ -2,7 +2,7 @@ import '../test-data-dir.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addManagedProfile, linkReady } from './browser-link.js';
-import { __setIdleCloseForTest, closeIdleProfile, profileIdle } from './browser.js';
+import { __personOpenedForTest, __setIdleCloseForTest, closeIdleProfile, profileIdle } from './browser.js';
 
 const sh = (runs = 0, opening = 0) => ({ n: 0, cdp: null as never, runs: new Set(Array.from({ length: runs }, (_, i) => `r${i}`)), opening, adopted: Promise.resolve() });
 
@@ -32,4 +32,19 @@ test('an idle agents\' profile is closed once it has stayed idle long enough', a
   assert.equal(await closeIdleProfile(73, sh(), t0 + 50 * 60_000, close), false, 'only 24 min since it was last busy');
   assert.equal(await closeIdleProfile(73, sh(), t0 + 57 * 60_000, close), true);
   assert.deepEqual(closed, [73]);
+});
+
+test("a page opened in it for a person (a sign-in button) keeps it open: they may be signing in there", async () => {
+  await linkReady();
+  await addManagedProfile({ n: 74, dir: 'idle-74', name: "Agents' profile 74", kind: 'chrome' });
+  __setIdleCloseForTest(30 * 60_000);
+  const closed: number[] = [];
+  const close = async (n: number) => (closed.push(n), true);
+  const t0 = 5_000_000;
+  assert.equal(await closeIdleProfile(74, sh(), t0, close), false);
+  __personOpenedForTest(74, t0 + 25 * 60_000); // the person pressed a sign-in button
+  assert.equal(await closeIdleProfile(74, sh(), t0 + 31 * 60_000, close), false, 'not closed under them');
+  assert.equal(await closeIdleProfile(74, sh(), t0 + 56 * 60_000, close), false, 'its idle clock started again');
+  assert.equal(await closeIdleProfile(74, sh(), t0 + 87 * 60_000, close), true, 'idle for the whole time since');
+  assert.deepEqual(closed, [74]);
 });

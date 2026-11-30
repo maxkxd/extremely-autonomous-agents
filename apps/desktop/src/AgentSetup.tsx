@@ -32,6 +32,7 @@ export function SetupList({
   onOpenRequest,
   onSuggest,
   onStart,
+  onStartEarly,
   someoneElse = null,
   running = false,
 }: {
@@ -39,6 +40,7 @@ export function SetupList({
   onOpenRequest: (id: number) => void;
   onSuggest?: (id: number) => void; // Suggest alternative: the request, with its reply box ready
   onStart?: () => void; // ready: what the last item's Start does (the card's Start)
+  onStartEarly?: () => void; // not ready yet: a greyed Start that warns before starting it
   someoneElse?: string | null;
   running?: boolean; // already active or on standby: Start is over
 }) {
@@ -123,6 +125,25 @@ export function SetupList({
             </span>
           </li>
         ))}
+        {/* Not everything is connected, but it can still be started: greyed, and pressing it
+            warns first (ResumeSetupDialog). A request that can't be done would otherwise
+            keep the agent waiting for ever. */}
+        {onStartEarly && !running && (
+          <li className="setup-start-early">
+            <span className="setup-name">Start the agent</span>
+            <span />
+            <span className="setup-act">
+              <button
+                className="setup-go"
+                style={{ background: 'var(--surface-hover)', color: 'var(--muted)' }}
+                title="Not everything it needs is connected yet - you can start it anyway"
+                onClick={onStartEarly}
+              >
+                Start
+              </button>
+            </span>
+          </li>
+        )}
       </ul>
     </div>
   );
