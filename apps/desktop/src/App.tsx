@@ -20,7 +20,7 @@ import { OFFLINE_WHY } from './offline';
 import { clockTime } from './clock';
 import { SignIn, type SignInAsk } from './SignIn';
 import { Elsewhere } from './Elsewhere';
-import { Onboarding, onboarded } from './Onboarding';
+import { Onboarding, needsOnboarding, onboarded } from './Onboarding';
 import {
   ACCOUNT,
   AGENTS,
@@ -106,14 +106,23 @@ const personEvidence = (evidence: string | null | undefined) =>
 
 export function App() {
   const org = currentOrg();
-  const [firstRun, setFirstRun] = useState(() => !org && !onboarded());
+  // null: asking the agency (needsOnboarding) - only when this window has no flag of its own.
+  const [firstRun, setFirstRun] = useState<boolean | null>(() => (org || onboarded() ? false : null));
+  useEffect(() => {
+    if (org) return;
+    let live = true;
+    void needsOnboarding().then(n => live && setFirstRun(n));
+    return () => {
+      live = false;
+    };
+  }, []);
   // Leaving onboarding: the dashboard opens up behind the launched logo (styles.css).
   const finishOnboarding = () => {
     document.body.classList.add('after-onboarding');
     window.setTimeout(() => document.body.classList.remove('after-onboarding'), 900);
     setFirstRun(false);
   };
-  const page = firstRun ? <Onboarding onDone={finishOnboarding} /> : org && state.unreachable ? <Elsewhere org={org} /> : <Agency />;
+  const page = firstRun === null ? null : firstRun ? <Onboarding onDone={finishOnboarding} /> : org && state.unreachable ? <Elsewhere org={org} /> : <Agency />;
   // The app's own notices (Notices.tsx) sit over every page.
   return (
     <>

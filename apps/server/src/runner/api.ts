@@ -216,6 +216,26 @@ export async function answerRequest(id: number, status: 'done' | 'rejected', ans
   return true;
 }
 
+// Whether this agency is past the first-run screen (apps/desktop/src/Onboarding.tsx).
+// Kept here, not only in the window's storage: a window that lost its storage (a
+// reinstall, the app's folder copied or moved) showed the first-run screen over an
+// agency whose agents were working, and opening its browser. Pressed Next or Skip
+// (the setting), or already in use: an agent of its own, or anything that has run.
+export async function onboardedNow(): Promise<boolean> {
+  if (getSetting<boolean>('onboarded', false)) return true;
+  let inUse = !!one('SELECT 1 AS x FROM runs LIMIT 1');
+  for (const id of inUse ? [] : await listIds()) {
+    if (BUILT_IN_IDS.includes(id)) continue;
+    const meta = await readMeta(id);
+    if (meta && !meta.builtIn && !meta.service) {
+      inUse = true;
+      break;
+    }
+  }
+  if (inUse) setSetting('onboarded', true);
+  return inUse;
+}
+
 export const runnerRoutes: Record<string, Route> = {
   // Every real agent's card: state and stats over the last `days`.
   'GET /api/runner/agents': async (_req, q) => {
@@ -581,6 +601,13 @@ export const runnerRoutes: Record<string, Route> = {
     // Their organization, if they have one: agents made from the IDE work for it.
     if (org !== undefined) setSetting('host_org', typeof org === 'string' && org.trim() ? org.trim().slice(0, 200) : null);
     return { ok: true };
+  },
+
+  // Past the first-run screen (apps/desktop/src/Onboarding.tsx)? See onboardedNow.
+  'GET /api/settings/onboarded': async () => ({ onboarded: await onboardedNow() }),
+  'POST /api/settings/onboarded': async () => {
+    setSetting('onboarded', true);
+    return { onboarded: true };
   },
 
   // The host's time zone: whose midnight the agency's days start at (clock.ts).

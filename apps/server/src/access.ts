@@ -179,6 +179,8 @@ const NEEDS: Record<string, Level> = {
   'GET /api/oauth/openrouter/callback': 'local',
   'GET /api/oauth/chatgpt/callback': 'local',
   'POST /api/settings/host-person': 'local',
+  // The first-run screen is the person's own agency's, on this computer (runner/api.ts onboardedNow).
+  'POST /api/settings/onboarded': 'local',
   'POST /api/settings/access': 'local',
   // Running an organization's agency on this computer (hosting.ts).
   'GET /api/hosting': 'local',

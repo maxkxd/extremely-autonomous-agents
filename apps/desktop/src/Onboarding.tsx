@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMoreBelow } from './moreBelow';
-import { checkModel, getAvailableModels, type AvailableModels } from './builder';
+import { checkModel, getAvailableModels, getOnboarded, setOnboarded, type AvailableModels } from './builder';
 import { ConnectionTests, Crayon, ModelConnectors, type ConnectionTestState } from './ModelConnectors';
 import { BusyLabel } from './Busy';
 import { every } from './poll';
@@ -20,6 +20,33 @@ export const onboarded = () => {
     return true;
   }
 };
+const remember = () => {
+  try {
+    localStorage.setItem(KEY, '1');
+  } catch {
+    // Storage unavailable: the agency still knows (below).
+  }
+};
+
+// Whether your own agency opens on this screen. The window's flag alone wasn't
+// enough: a window that lost its storage showed it again over an agency whose
+// agents were already working. So the agency says too (GET /api/settings/onboarded:
+// Next or Skip pressed, or it has agents of its own or has run anything), and a
+// window that has the flag tells an agency that doesn't know yet (an older install).
+// The agency not answering: shown, as before (nothing works without it anyway).
+export async function needsOnboarding(): Promise<boolean> {
+  if (onboarded()) {
+    void setOnboarded().catch(() => {});
+    return false;
+  }
+  try {
+    if (!(await getOnboarded())) return true;
+  } catch {
+    return true;
+  }
+  remember();
+  return false;
+}
 
 // The model a connection is tested with: a small, quick one when it has one.
 const QUICK = /mini|nano|flash|haiku|small|lite|fast/i;
@@ -123,11 +150,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const body = useRef<HTMLDivElement>(null);
   const moreBelow = useMoreBelow(body);
   const done = () => {
-    try {
-      localStorage.setItem(KEY, '1');
-    } catch {
-      // Storage unavailable: it shows again next time.
-    }
+    remember();
+    void setOnboarded().catch(() => {});
     onDone();
   };
   // Next: the logo launches off to the right, then the app opens behind it.

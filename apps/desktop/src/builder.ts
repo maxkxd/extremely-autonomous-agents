@@ -266,6 +266,9 @@ export type LiveAgent = {
 export const getLiveAgents = (days: number) => request<Record<string, LiveAgent>>(`/api/runner/agents?days=${days}`);
 export const setAgentRunner = (id: string, patch: { ferocity?: number; state?: RunState; spendCapUsd?: number | null; autoModels?: boolean; goal?: { label: string; amount: number; period: string } }) =>
   post<{ ok: boolean }>('/api/runner/agent', { id, ...patch });
+// Past the first-run screen (Onboarding.tsx): the agency's own say, which outlives the window's storage.
+export const getOnboarded = () => request<{ onboarded: boolean }>('/api/settings/onboarded').then(r => r.onboarded);
+export const setOnboarded = () => post<{ onboarded: boolean }>('/api/settings/onboarded', {});
 // The host's time zone: whose midnight the agency's days start at.
 export const getHostZone = () => request<{ zone: string; set: boolean }>('/api/settings/host-timezone');
 export const setHostZone = (zone: string) => post<{ zone: string }>('/api/settings/host-timezone', { zone });
