@@ -11,11 +11,11 @@ Groq or any OpenAI-compatible endpoint), or a local model through Ollama.
 
 [Watch the 33-second demo, with sound](https://extremely.agency/press/demo-video.mp4).
 
-**Launching 1 December 2026 on Windows, Mac and Linux.** [Join the waitlist](https://extremely.agency/#waitlist),
+**Out now on Windows, Mac and Linux.** [Download the latest release](https://github.com/maxkxd/extremely-autonomous-agents/releases/latest),
 or [try the live demo](https://extremely.agency/demo/) in your browser: the whole
 app with sample agents, nothing to install.
 
-If you'd like to see it ship, star this repo. It helps other people find it.
+If you like it, star this repo. It helps other people find it.
 
 ## What it does
 
