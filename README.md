@@ -24,9 +24,13 @@ If you'd like to see it ship, star this repo. It helps other people find it.
   (`TOOLS.yaml`), and what counts as its output (`KPI.yaml`). Build one by
   describing it, or add a ready-made pack (sales, marketing, support, finance,
   engineering...) that's tailored to your business.
-- **You decide how involved you are.** Every tool has a level - silent, logged,
-  or waiting for your approval - and you can change it any time. Anything that
+- **You decide how involved you are, down to not at all.** Every tool has a
+  level - silent, logged, or waiting for your approval - and you can change it
+  any time, including setting everything to silent. By default, anything that
   reaches outside the business (an email, a post, a payment) starts on approval.
+- **It gets its own accounts.** Agents sign up for the sites they need in their
+  own browser and keep the logins in the agency's password store. The only thing
+  they wait on a person for is a CAPTCHA.
 - **Your own AI.** Agents run on the AI you connect: a Claude, ChatGPT or Copilot
   plan, API keys from Anthropic, OpenAI, Google, OpenRouter, xAI, Mistral,
   DeepSeek, Groq or any OpenAI-compatible endpoint (Azure OpenAI, Together,
