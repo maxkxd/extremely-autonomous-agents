@@ -35,6 +35,7 @@ export function SetupList({
   onStartEarly,
   someoneElse = null,
   running = false,
+  held = null,
 }: {
   setup: AgentSetup;
   onOpenRequest: (id: number) => void;
@@ -43,6 +44,7 @@ export function SetupList({
   onStartEarly?: () => void; // not ready yet: a greyed Start that warns before starting it
   someoneElse?: string | null;
   running?: boolean; // already active or on standby: Start is over
+  held?: 'standby' | 'stopped' | null; // the whole agency is: the Agency Engineer waits, so nothing is being set up
 }) {
   // Connected ones stay, marked Complete - seeing them tick off is the point. Once
   // all are, they slide and fade off and one last item is left: start it. It never
@@ -95,6 +97,10 @@ export function SetupList({
                 <span className="state-pill complete">
                   <Check size={11} strokeWidth={3} />
                   Complete
+                </span>
+              ) : i.building && held ? (
+                <span className="state-pill stopped" title="The whole agency is on hold, so the Agency Engineer isn't working on this. Resume the agency at the top to carry on.">
+                  {held === 'stopped' ? 'Stopped' : 'On standby'}
                 </span>
               ) : i.building ? (
                 <span className="state-pill setting-up" title="The Agency Engineer is getting this ready to connect.">

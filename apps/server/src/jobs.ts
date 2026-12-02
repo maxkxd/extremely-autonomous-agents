@@ -7,15 +7,16 @@ import { loadPerson, loadProfile } from './org.js';
 import { availableModels } from './models/connections.js';
 import { setChoices } from './models/choice.js';
 import { pickDefaults } from './runner/defaults.js';
-import { agencyStopped } from './runner/run.js';
+import { agencyState } from './runner/run.js';
 
 // Setting up pack agents (docs/agent-creation.md). Adding a pack saves each
 // agent's generic files at once, so it exists and is valid straight away; this
 // then rewrites them for the organization and fleet in the background. The
 // server owns the work - it carries on if the app closes, and resumes after a
 // restart. An agent is not run until its set-up has finished. While the whole
-// agency is stopped, nothing new is started (one under way finishes); Resume
-// agency picks the queue back up.
+// agency is on standby or stopped, nothing new is started (one under way
+// finishes) and its card says so instead of "Setting up"; Resume agency picks
+// the queue back up.
 
 const PACKS = new URL('../packs/', import.meta.url);
 const MAX_ATTEMPTS = 3;
@@ -46,7 +47,7 @@ export function dequeue(id: string) {
 }
 
 function pump() {
-  while (active.size < CONCURRENCY && queue.length && !agencyStopped()) {
+  while (active.size < CONCURRENCY && queue.length && agencyState() === 'active') {
     const id = queue.shift()!;
     active.add(id);
     run(id).finally(() => {

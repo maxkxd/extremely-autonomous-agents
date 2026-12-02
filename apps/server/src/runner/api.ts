@@ -168,7 +168,7 @@ export function setAgencyState(state: AgencyState): AgencyState {
   if (!['active', 'standby', 'stopped'].includes(state)) throw new Error('The agency state is active, standby or stopped.');
   setSetting('agency_state', state);
   if (state === 'stopped') abortAll();
-  // Pack set-up waits while stopped (jobs.ts); it carries on now.
+  // Pack set-up waits on standby or stopped (jobs.ts); it carries on once active.
   else void resumeJobs().catch(() => {});
   return agencyState();
 }

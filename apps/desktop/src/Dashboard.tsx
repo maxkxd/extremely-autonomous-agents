@@ -389,11 +389,17 @@ export function AgentCard({
             <div className="card-title">
             <h2>{agent.name}</h2>
             <span className="head-tags">
-            {/* The whole agency stopped: every card says so (set-up waits too), and
-                goes back to Setting up when it's resumed. The new-agent reveal shows
-                neither: it's the agent as it'll be. */}
+            {/* The whole agency stopped: every card says so. On standby, one still
+                being set up says On standby (set-up waits then too) rather than a
+                Setting up that pulses with nothing happening; both go back to Setting
+                up when it's resumed. The new-agent reveal shows neither: it's the
+                agent as it'll be. */}
             {preview ? null : agencyStopped ? (
               <span className="state-pill stopped">Stopped</span>
+            ) : agencyHeld && agent.settingUp ? (
+              <span className="state-pill stopped" title="The whole agency is on standby, so its set-up waits. Resume the agency at the top to carry on.">
+                On standby
+              </span>
             ) : noGoal ? (
               <span className="state-pill stopped" title="It has no goal, so it doesn't run. The Agency Engineer is giving it one - or set it yourself.">
                 No goal
@@ -448,7 +454,7 @@ export function AgentCard({
             )}
           </div>
           {/* Under the name: what's left to connect (each gone once it's connected). */}
-          {inSetup && <SetupList setup={setup!} running={state !== 'stopped'} onOpenRequest={id => onOpenRequest?.(id)} onSuggest={id => onOpenRequest?.(id, true)} onStart={startable ? () => setState('active') : undefined} onStartEarly={!ready && state === 'stopped' && !agencyHeld && !viewOnly && !off ? () => turn('active') : undefined} someoneElse={viewOnly ? agent.owner || 'Its owner' : null} />}
+          {inSetup && <SetupList setup={setup!} held={agencyStopped ? 'stopped' : agencyHeld ? 'standby' : null} running={state !== 'stopped'} onOpenRequest={id => onOpenRequest?.(id)} onSuggest={id => onOpenRequest?.(id, true)} onStart={startable ? () => setState('active') : undefined} onStartEarly={!ready && state === 'stopped' && !agencyHeld && !viewOnly && !off ? () => turn('active') : undefined} someoneElse={viewOnly ? agent.owner || 'Its owner' : null} />}
         </header>
         <div className="card-charts">
           {/* Their time frame, as "Runs · this week" says it beside them. */}

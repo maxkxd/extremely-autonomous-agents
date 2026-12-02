@@ -356,15 +356,34 @@ async function drainThenInstall(autoUpdater) {
   autoUpdater.quitAndInstall(true, true);
 }
 
-// After an update: each agency back to how it was.
+// After an update: each agency back to how it was. The organization's agency this
+// computer hosts (/hosted/api) starts after this computer's own, so it is tried until
+// it answers: once, straight away, it wasn't up yet, the note was deleted anyway, and
+// the organization was left on standby for good after every update.
 async function resumeAfterUpdate() {
   if (!fs.existsSync(RESUME_FILE)) return;
+  let before = {};
   try {
-    const before = JSON.parse(fs.readFileSync(RESUME_FILE, 'utf8'));
-    for (const [a, state] of Object.entries(before)) if (state === 'active') await api(`${a}/runner/agency`, { state: 'active' }).catch(() => {});
-  } finally {
+    before = JSON.parse(fs.readFileSync(RESUME_FILE, 'utf8'));
+  } catch {
     fs.rmSync(RESUME_FILE, { force: true });
+    return;
   }
+  const left = new Set(Object.entries(before).filter(([, state]) => state === 'active').map(([a]) => a));
+  const end = Date.now() + 3 * 60_000;
+  while (left.size && Date.now() < end) {
+    for (const a of [...left]) {
+      try {
+        await api(`${a}/runner/agency`, { state: 'active' });
+        left.delete(a);
+      } catch {
+        // not up yet
+      }
+    }
+    if (left.size) await new Promise(r => setTimeout(r, 2000));
+  }
+  if (left.size) log().write(`after the update, couldn't resume ${[...left].join(', ')}: it stays on standby\n`);
+  fs.rmSync(RESUME_FILE, { force: true });
 }
 
 function watchForUpdates() {
@@ -428,7 +447,7 @@ async function start() {
   }
   restarts = 0;
   win.loadURL(ORIGIN);
-  await resumeAfterUpdate();
+  void resumeAfterUpdate(); // may wait on the hosted agency: never holds up the rest
   watchForUpdates();
 }
 

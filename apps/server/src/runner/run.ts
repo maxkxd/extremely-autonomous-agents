@@ -91,7 +91,7 @@ export type AgentState = { ferocity: number; state: 'active' | 'draining' | 'sto
 // The whole agency's state (the dashboard's Standby and Stop), over each agent's
 // own without touching it:
 //   standby - every agent as if on standby: nothing starts by itself, people
-//             are still answered; building agents and tailoring packs go on
+//             are still answered; building agents goes on, tailoring packs waits
 //   stopped - every agent stopped, built-ins included; no building or tailoring
 export type AgencyState = 'active' | 'standby' | 'stopped';
 export function agencyState(): AgencyState {
