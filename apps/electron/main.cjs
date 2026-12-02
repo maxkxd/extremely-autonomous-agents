@@ -107,13 +107,24 @@ if (!app.requestSingleInstanceLock()) {
 
 // --- The agency ------------------------------------------------------------------------------
 
-const portFree = port =>
+// On Windows a port held on one address still listens fine on another (another copy
+// of the agency holds 5175 on "::", and a test on 0.0.0.0 passed), so: nothing
+// answers on it, and it listens both ways the agency uses (all addresses, 127.0.0.1).
+const answers = port =>
+  new Promise(done => {
+    const s = net.connect({ port, host: '127.0.0.1' });
+    s.setTimeout(1000, () => (s.destroy(), done(false)));
+    s.once('connect', () => (s.destroy(), done(true)));
+    s.once('error', () => done(false));
+  });
+const listenable = (port, host) =>
   new Promise(done => {
     const s = net.createServer();
     s.once('error', () => done(false));
     s.once('listening', () => s.close(() => done(true)));
-    s.listen(port, '0.0.0.0');
+    s.listen(host ? { port, host } : { port });
   });
+const portFree = async port => !(await answers(port)) && (await listenable(port)) && (await listenable(port, '127.0.0.1'));
 
 function log() {
   fs.mkdirSync(LOGS, { recursive: true });
@@ -263,7 +274,13 @@ function createWindow() {
 // default size was small. After that it's however the person left it.
 let shownOnce = false;
 function show() {
-  if (!win) return;
+  // Gone (closed for an update that then didn't install, on a Mac): a new one.
+  if (!win || win.isDestroyed()) {
+    if (quitting || !app.isReady()) return;
+    createWindow();
+    win.once('ready-to-show', show);
+    return;
+  }
   if (win.isMinimized()) win.restore();
   if (!shownOnce) win.maximize();
   shownOnce = true;
@@ -323,43 +340,102 @@ async function quit() {
 
 // --- Updates ---------------------------------------------------------------------------------
 
-// Both agencies this computer runs: its own, and an organisation's it hosts (if any).
-const AGENCIES = ['/api', '/hosted/api'];
+// "Restart and update" restarts straight away: the window goes, the agency stops
+// (as Quit does: a run in progress stops with it) and the update installs. The
+// agency's state (active, on standby...) is kept, so it carries on as before.
+// If the update can't install, the app comes back as it was and says so,
+// rather than being left open with its agency stopped.
+let updating = false;
+let updateFailed = null; // called if the install doesn't happen
+let notice = null; // the "downloading it again" box, closed once it's ready
+let latest = null; // the newest update downloaded (electron-updater's info)
+let stagedFor = null; // on a Mac: the version the system's updater has ready
+let staged = () => {}; // on a Mac: called when the system's updater has one
 
-async function drainThenInstall(autoUpdater) {
-  const before = {};
-  for (const a of AGENCIES) {
-    try {
-      before[a] = (await api(`${a}/runner/agency`)).state;
-      if (before[a] === 'active') await api(`${a}/runner/agency`, { state: 'standby' });
-    } catch {
-      // no organisation hosted here
-    }
+// A box over the app window while it's showing, so clicking the app can't bury it
+// behind (a box of its own went behind the window, out of reach); with the window
+// in the tray, a box of its own.
+const box = options => (win && !win.isDestroyed() && win.isVisible() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+
+const within = (promise, ms) => Promise.race([promise, new Promise(r => setTimeout(r, ms))]);
+
+async function restartAndUpdate(autoUpdater) {
+  if (updating) return;
+  updating = true;
+  if (win && !win.isDestroyed()) win.hide();
+  tray?.setToolTip('Extremely Autonomous Agents - updating…');
+  // Installed is what's newest now, not what was ready when the box first showed
+  // (it can sit there for hours, and releases come out between): asked again, and
+  // anything newer downloaded first. The agents keep working meanwhile.
+  try {
+    const before = latest?.version;
+    const mac = process.platform === 'darwin';
+    if (mac) stagedFor = null;
+    const waitStaged = mac ? new Promise(r => (staged = r)) : null;
+    const r = await within(autoUpdater.checkForUpdates(), 60_000);
+    if (r?.isUpdateAvailable && r.downloadPromise) await within(r.downloadPromise, 20 * 60_000);
+    // On a Mac the system's updater then takes it from electron-updater.
+    if (mac) await within(waitStaged, 5 * 60_000);
+    if (latest?.version !== before) log().write(`newer update found before installing: ${before} -> ${latest?.version}\n`);
+  } catch (e) {
+    log().write(`re-check before install failed: ${e?.message ?? e}\n`);
   }
-  fs.writeFileSync(RESUME_FILE, JSON.stringify(before));
-  // Running agents finish (at most half an hour).
-  const end = Date.now() + 30 * 60_000;
-  while (Date.now() < end) {
-    let running = 0;
-    for (const a of Object.keys(before)) {
-      try {
-        running += Object.values(await api(`${a}/runner/agents?days=1`)).filter(x => x.running).length;
-      } catch {
-        // gone
-      }
-    }
-    if (!running) break;
-    await new Promise(r => setTimeout(r, 5000));
+  // The downloaded installer gone (an antivirus quarantined it, a clean-up removed
+  // it): installing would quit the app and nothing would start again. Fetched anew.
+  if (latest?.downloadedFile && !fs.existsSync(latest.downloadedFile)) {
+    log().write(`update file gone (${latest.downloadedFile}): downloading it again\n`);
+    updating = false;
+    tray?.setToolTip('Extremely Autonomous Agents');
+    show();
+    notice = new AbortController();
+    box({
+      signal: notice.signal,
+      type: 'warning',
+      title: 'The update needs downloading again',
+      message: 'The downloaded update is gone (an antivirus may have removed it).',
+      detail: "It is being downloaded again; you'll be asked once it's ready. The app carries on as it is.",
+    });
+    return 'again';
   }
   quitting = true;
   await stopServer();
-  autoUpdater.quitAndInstall(true, true);
+  // Still here a while later: the install didn't happen.
+  const timer = setTimeout(() => updateFailed?.(new Error('The update did not start.')), 120_000);
+  updateFailed = e => {
+    clearTimeout(timer);
+    updateFailed = null;
+    updating = false;
+    quitting = false;
+    log().write(`update failed: ${e?.message ?? e}\n`);
+    tray?.setToolTip('Extremely Autonomous Agents');
+    restarts = 0;
+    startServer();
+    void waitForServer().then(() => {
+      if (win && !win.isDestroyed()) win.loadURL(ORIGIN);
+      show();
+      box({
+        type: 'warning',
+        title: "The update didn't install",
+        message: "The update didn't install, so the app carried on as it was.",
+        detail:
+          process.platform === 'darwin'
+            ? 'On a Mac this happens when the app runs from the downloaded disk image or Downloads: drag it to Applications, open it from there and update again.'
+            : `What happened is in:\n${path.join(LOGS, 'agency.log')}`,
+      });
+    });
+  };
+  try {
+    autoUpdater.quitAndInstall(true, true);
+  } catch (e) {
+    updateFailed?.(e);
+  }
 }
 
-// After an update: each agency back to how it was. The organization's agency this
-// computer hosts (/hosted/api) starts after this computer's own, so it is tried until
-// it answers: once, straight away, it wasn't up yet, the note was deleted anyway, and
-// the organization was left on standby for good after every update.
+// Before this version, an update put the agencies on standby first and noted how they
+// were: each one back to how it was. The organization's agency this computer hosts
+// (/hosted/api) starts after this computer's own, so it is tried until it answers:
+// once, straight away, it wasn't up yet, the note was deleted anyway, and the
+// organization was left on standby for good after every update.
 async function resumeAfterUpdate() {
   if (!fs.existsSync(RESUME_FILE)) return;
   let before = {};
@@ -390,20 +466,66 @@ function watchForUpdates() {
   // The Store updates its own package.
   if (!app.isPackaged || process.windowsStore) return;
   const { autoUpdater } = require('electron-updater');
-  autoUpdater.autoInstallOnAppQuit = false; // only through drainThenInstall, never mid-run
-  autoUpdater.on('update-downloaded', async info => {
-    const { response } = await dialog.showMessageBox({
+  // On a Mac this has the system's updater fetch the update as soon as it's
+  // downloaded, so "Restart and update" doesn't wait for it then. Anywhere, an
+  // update that's downloaded also installs when the app quits.
+  autoUpdater.autoInstallOnAppQuit = true;
+  const mac = process.platform === 'darwin';
+  // On a Mac, asked once the system's updater has it too: then the restart is immediate.
+  if (mac)
+    require('electron').autoUpdater.on('update-downloaded', () => {
+      stagedFor = latest?.version ?? null;
+      staged();
+      offer();
+    });
+  autoUpdater.on('update-downloaded', info => {
+    latest = info;
+    offer();
+  });
+
+  // One "Update ready" box, naming the newest: a newer one downloaded while it's
+  // open replaces it rather than opening a second.
+  let asked = null;
+  let openBox = null; // { version, abort }
+  function offer() {
+    if (updating || !latest || (mac && stagedFor !== latest.version)) return;
+    if (openBox) {
+      if (openBox.version === latest.version) return;
+      openBox.abort.abort(); // replaced: its answer is ignored
+      openBox = null;
+    } else if (asked === latest.version) return; // a later check found the same one
+    void ask(latest.version);
+  }
+  async function ask(version) {
+    asked = version;
+    notice?.abort();
+    notice = null;
+    const mine = { version, abort: new AbortController() };
+    openBox = mine;
+    const { response } = await box({
+      signal: mine.abort.signal,
       type: 'info',
       buttons: ['Restart and update', 'Later'],
-      defaultId: 0,
+      // It pops up over whatever the person is typing in: Enter there mustn't restart
+      // the app and stop the agents' work, so Enter is Later. Restarting is a click.
+      defaultId: 1,
       cancelId: 1,
       title: 'Update ready',
-      message: `Version ${info.version} is ready.`,
-      detail: 'Agents go on standby and any run in progress finishes first, then the app restarts. They carry on as before afterwards.',
+      message: `Version ${version} is ready.`,
+      detail: 'The app restarts now; anything an agent is doing right now stops, and the agents carry on after the update. Later: it installs the next time the app quits.',
     });
-    if (response === 0) await drainThenInstall(autoUpdater);
+    if (mine.abort.signal.aborted) return; // replaced by a newer one
+    openBox = null;
+    if (response === 0 && (await restartAndUpdate(autoUpdater)) === 'again') {
+      asked = null;
+      check();
+    }
+  }
+  autoUpdater.on('error', e => {
+    log().write(`update failed: ${e?.message ?? e}\n`);
+    staged(); // a Mac: waiting for the system's updater ends there too
+    updateFailed?.(e);
   });
-  autoUpdater.on('error', e => log().write(`update check failed: ${e.message}\n`));
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
   check();
   setInterval(check, 6 * 3_600_000);
