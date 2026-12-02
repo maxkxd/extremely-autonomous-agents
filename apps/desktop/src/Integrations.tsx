@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppWindow, Check, Chrome, ExternalLink, Globe, Plug, Plus, SquareTerminal } from 'lucide-react';
-import { siClaude, siCursor, siBrave, siGithub, siGmail, siGoogleanalytics, siGoogledrive, siGooglecalendar, siGooglesearchconsole, siHubspot, siNotion, siPosthog, siSentry, siShopify, siSquare, siStripe, siYoutube, siZoho, type SimpleIcon } from 'simple-icons';
+import { useEffect, useRef, useState } from 'react';
+import { AppWindow, Check, Chrome, ExternalLink, Globe, Plug, Plus } from 'lucide-react';
+import { siBrave, siGithub, siGmail, siGoogleanalytics, siGoogledrive, siGooglecalendar, siGooglesearchconsole, siHubspot, siNotion, siPosthog, siSentry, siShopify, siSquare, siStripe, siYoutube, siZoho, type SimpleIcon } from 'simple-icons';
 import { SpinButton } from './ModelConnectors';
 import { SkelRows } from './Skeleton';
-import { connectAssistant, getAssistantMcp, handOffSignIns, isAdmin } from './account';
+import { getAssistantMcp, handOffSignIns, isAdmin } from './account';
+import { ASSISTANT_APPS, useConnectAssistant } from './assistants';
 import { ACCOUNT } from './data';
-import { IdeLogo } from './Requests';
 import { useOffline } from './offline';
 import { useLastSeen } from './lastSeen';
 import {
@@ -604,43 +604,14 @@ function CodePlugins() {
   );
 }
 
-// MCP, connect your AI assistant (runner/assistant.ts, runner/mcp-router.ts):
-// every agency you can reach, in the AI app you use, as you - one address on
-// this computer, the same whichever organization is open, host or not.
-const MCP_APPS: { id: string; name: string; logo: ReactNode }[] = [
-  { id: 'claude-desktop', name: 'Claude Desktop', logo: <IdeLogo logo={siClaude} /> },
-  { id: 'claude-code', name: 'Claude Code', logo: <SquareTerminal size={15} strokeWidth={1.9} /> },
-  { id: 'cursor', name: 'Cursor', logo: <IdeLogo logo={siCursor} /> },
-  { id: 'vscode', name: 'VS Code', logo: <IdeLogo logo={null} /> },
-];
-
+// MCP, connect your AI assistant (assistants.tsx): also onboarding's second step.
 function AgencyMcp() {
   const [url, setUrl] = useLastSeen<string | null>('integrations:mcp-url', null);
-  const [said, setSaid] = useState<{ text: string; error?: boolean } | null>(null);
-  const [restart, setRestart] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
+  const { busy, last: said, connect } = useConnectAssistant();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     void getAssistantMcp().then(r => setUrl(r.url), () => {});
   }, []);
-  const connect = async (app: string, again = false) => {
-    setSaid(null);
-    setRestart(false);
-    setBusy(app);
-    try {
-      const r = await connectAssistant(app, again);
-      if (r.status === 'needs-restart') {
-        setRestart(true);
-        setSaid({ text: `${r.assistant} is open. It has to restart to add EXTREMELY.` });
-      } else if (r.status === 'asked') setSaid({ text: `${r.assistant} is asking to add EXTREMELY - click Install. Nothing came up? Open ${r.assistant}, then try again.` });
-      else if (app === 'claude-code') setSaid({ text: 'Added to Claude Code. Start a new Claude Code session to use it.' });
-      else setSaid({ text: `Added to ${r.assistant}, which is opening - EXTREMELY is in its connectors.` });
-    } catch (e) {
-      setSaid({ text: (e as Error).message, error: true });
-    } finally {
-      setBusy(null);
-    }
-  };
   const copy = () =>
     url &&
     navigator.clipboard?.writeText(url).then(() => {
@@ -653,7 +624,7 @@ function AgencyMcp() {
       <p className="slead">Your agencies in the AI app you already use, acting as you. Works on this computer while this app is open.</p>
       <div className="smcp">
         <div className="smcp-apps">
-          {MCP_APPS.map(a => (
+          {ASSISTANT_APPS.map(a => (
             <button key={a.id} className="sbtn" disabled={!!busy} onClick={() => connect(a.id)}>
               {a.logo}
               {busy === a.id ? <Working text="Connecting" /> : `Connect ${a.name}`}
@@ -662,8 +633,8 @@ function AgencyMcp() {
         </div>
         {said && (
           <div className="smcp-said">
-            <p className={said.error ? 'custom-error' : 'sint-help'}>{said.text}</p>
-            {restart && (
+            <p className={said.kind === 'error' ? 'custom-error' : 'sint-help'}>{said.text}</p>
+            {said.kind === 'restart' && (
               <button className="sbtn" disabled={!!busy} onClick={() => connect('claude-desktop', true)}>
                 {busy === 'claude-desktop' ? <Working text="Restarting" /> : 'Restart Claude Desktop'}
               </button>

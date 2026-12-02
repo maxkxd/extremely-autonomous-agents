@@ -34,6 +34,10 @@ obvious which agency something is for, the AI asks the person.
   with Copy. All of them get this one address, always from this computer's
   own app (`GET /api/assistant/mcp`, `POST /api/settings/assistant/connect`,
   local only), whichever organization is open.
+  - The same buttons are onboarding's second step, "Connect your AI
+    assistant", straight after connecting an AI model (Onboarding.tsx,
+    assistants.tsx): a row per app with what happened under it, the address
+    with Copy, and Back, Skip or Done.
   - Claude Desktop: the bridge in its settings, as before. Open, it would
     write over the change, so the app says so and offers **Restart Claude
     Desktop**, which quits it (only Claude Desktop, told apart from Claude

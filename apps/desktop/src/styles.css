@@ -2376,11 +2376,54 @@ textarea:focus-visible, input:focus-visible { outline: none; }
 @keyframes ob-fade-out { to { opacity: 0; transform: translateY(-8px); } }
 body.after-onboarding .app { animation: ob-reveal 0.55s ease-out both; }
 @keyframes ob-reveal { from { opacity: 0; transform: scale(1.03); } to { opacity: 1; transform: none; } }
+/* Between the steps: the title stays; the rest slides out the way you're going and
+   the next step slides in from the other side, while the logo hops that way. */
+.onboarding.turn-out .onboarding-lead,
+.onboarding.turn-out .onboarding-models,
+.onboarding.turn-out .onboarding-foot > :not(.onboarding-steps) { animation: ob-turn-out-fwd 0.26s ease-in forwards; }
+.onboarding.turn-back.turn-out .onboarding-lead,
+.onboarding.turn-back.turn-out .onboarding-models,
+.onboarding.turn-back.turn-out .onboarding-foot > :not(.onboarding-steps) { animation-name: ob-turn-out-back; }
+.onboarding.turn-in .onboarding-lead,
+.onboarding.turn-in .onboarding-models,
+.onboarding.turn-in .onboarding-foot > :not(.onboarding-steps) { animation: ob-turn-in-fwd 0.42s cubic-bezier(0.2, 0.7, 0.4, 1) both; }
+.onboarding.turn-back.turn-in .onboarding-lead,
+.onboarding.turn-back.turn-in .onboarding-models,
+.onboarding.turn-back.turn-in .onboarding-foot > :not(.onboarding-steps) { animation-name: ob-turn-in-back; }
+.onboarding.turn-in .onboarding-models { animation-delay: 0.07s; }
+.onboarding.turn-in .onboarding-foot > :not(.onboarding-steps) { animation-delay: 0.14s; }
+.onboarding.turn-out, .onboarding.turn-in { pointer-events: none; }
+.onboarding.turn-out .onboarding-body, .onboarding.turn-in .onboarding-body { overflow-x: hidden; }
+@keyframes ob-turn-out-fwd { to { opacity: 0; transform: translateX(-36px); } }
+@keyframes ob-turn-out-back { to { opacity: 0; transform: translateX(36px); } }
+@keyframes ob-turn-in-fwd { from { opacity: 0; transform: translateX(36px); } }
+@keyframes ob-turn-in-back { from { opacity: 0; transform: translateX(-36px); } }
+.onboarding.turn-forward .onboarding-logo { animation: ob-hop-fwd 0.8s cubic-bezier(0.3, 0.7, 0.4, 1); }
+.onboarding.turn-back .onboarding-logo { animation: ob-hop-back 0.8s cubic-bezier(0.3, 0.7, 0.4, 1); }
+@keyframes ob-hop-fwd { 35% { transform: translateX(30px) scaleX(1.22); } 70% { transform: translateX(-5px) scaleX(0.97); } }
+@keyframes ob-hop-back { 35% { transform: translateX(-30px) scaleX(1.22); } 70% { transform: translateX(5px) scaleX(0.97); } }
+
+/* Which step: a dot each, the current one long and blue. */
+.onboarding-foot { position: relative; }
+.onboarding-steps { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; gap: 6px; pointer-events: none; }
+.onboarding-steps > span { width: 6px; height: 6px; border-radius: 999px; background: var(--border-strong); transition: width 0.35s ease, background-color 0.35s ease; }
+.onboarding-steps > span.on { width: 20px; background: var(--attention); }
+.onboarding-back { margin-right: auto; }
+
+/* Step 2, connect your AI assistant: the models' rows, with what happened under each. */
+.onboarding-said { margin: -4px 0 12px 44px; }
+.mconnected.asked { color: #9a9a9a; background: rgba(154, 154, 154, 0.16); }
+.onboarding-address { display: flex; align-items: center; gap: 8px; padding-top: 14px; margin-top: 4px; border-top: 1px solid var(--hairline); }
+.onboarding-address .srow2-sub { flex-shrink: 0; }
+.onboarding-address input { flex: 1; min-width: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
+.onboarding-assistant-tip { margin-top: 22px; }
+@media (max-width: 640px) { .onboarding-address .srow2-sub { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   .onboarding .onboarding-logo, .onboarding .onboarding-title, .onboarding .onboarding-lead,
   .onboarding .onboarding-models, .onboarding .onboarding-foot > *, .onboarding .onboarding-next,
   body.after-onboarding .app { animation: none !important; }
+  .onboarding .onboarding-steps > span { transition: none; }
 }
 
 /* MCP, connect your AI assistant (Integrations.tsx AgencyMcp). */

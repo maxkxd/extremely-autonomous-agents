@@ -104,12 +104,15 @@ const personEvidence = (evidence: string | null | undefined) =>
     .join('\n')
     .trim();
 
+// In development (npm run dev) only: ?onboarding opens on the first-run screen, to work on it.
+const devOnboarding = import.meta.env.DEV && new URLSearchParams(location.search).has('onboarding');
+
 export function App() {
   const org = currentOrg();
   // null: asking the agency (needsOnboarding) - only when this window has no flag of its own.
-  const [firstRun, setFirstRun] = useState<boolean | null>(() => (org || onboarded() ? false : null));
+  const [firstRun, setFirstRun] = useState<boolean | null>(() => (devOnboarding ? true : org || onboarded() ? false : null));
   useEffect(() => {
-    if (org) return;
+    if (org || devOnboarding) return;
     let live = true;
     void needsOnboarding().then(n => live && setFirstRun(n));
     return () => {

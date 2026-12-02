@@ -4,13 +4,19 @@ import { checkModel, getAvailableModels, getOnboarded, setOnboarded, type Availa
 import { ConnectionTests, Crayon, ModelConnectors, type ConnectionTestState } from './ModelConnectors';
 import { BusyLabel } from './Busy';
 import { every } from './poll';
+import { getAssistantMcp } from './account';
+import { ASSISTANT_APPS, useConnectAssistant, type AssistantResult } from './assistants';
 
-// The first thing a new install shows: who we are, then the one step nothing
-// works without - an AI model (a plan you already pay for, or an API key). Next
-// once one's connected and has really answered a test request (connected isn't
-// working: a plan's program missing, a key with no credit); Skip goes straight
-// to the dashboard (agents then say what's missing) - with no working AI yet, after
-// saying what that means. Once either is pressed it's never shown again on this computer.
+// The first thing a new install shows: who we are, then two steps.
+//   1. The one step nothing works without - an AI model (a plan you already pay
+//      for, or an API key). Next once one's connected and has really answered a
+//      test request (connected isn't working: a plan's program missing, a key with
+//      no credit); Skip goes straight to the dashboard (agents then say what's
+//      missing) - with no working AI yet, after saying what that means.
+//   2. Connect your AI assistant (assistants.tsx): your agencies in Claude, Cursor
+//      or VS Code, which is how most people use them. Done once one's connected;
+//      Skip if not now (it's in Settings > Connectors too); Back to the models.
+// Once the dashboard opens it's never shown again on this computer.
 
 const KEY = 'eaa.onboarded';
 export const onboarded = () => {
@@ -127,16 +133,126 @@ function SkipDialog({ onCancel, onSkip }: { onCancel: () => void; onSkip: () => 
   );
 }
 
+// Step 2's rows: each AI app, its Connect button, and under it what happened
+// when that was pressed (Claude Desktop open: Restart, which closes it first).
+function AssistantRow({
+  app,
+  result,
+  busy,
+  connect,
+}: {
+  app: (typeof ASSISTANT_APPS)[number];
+  result?: AssistantResult;
+  busy: string | null;
+  connect: (app: string, restart?: boolean) => void;
+}) {
+  const restart = result?.kind === 'restart';
+  const label = restart ? `Restart ${app.name}` : result?.kind === 'done' || result?.kind === 'asked' ? 'Connect again' : 'Connect';
+  const spinning = busy === app.id;
+  return (
+    <div className="mrow" data-assistant={app.id}>
+      <div className="srow2">
+        <div className="srow2-text mrow-text">
+          <span className="mlogo">{app.logo}</span>
+          <span>
+            <span className="srow2-label">
+              {app.name}
+              {result?.kind === 'done' && <span className="mconnected">Connected</span>}
+              {result?.kind === 'asked' && <span className="mconnected asked">Opened in {app.name}</span>}
+            </span>
+            <span className="srow2-sub">{app.what}</span>
+          </span>
+        </div>
+        <div className="srow2-control">
+          <button
+            className={`sbtn${restart ? ' primary' : ''}${spinning ? ' spinning' : ''}`}
+            disabled={!!busy}
+            aria-busy={spinning}
+            onClick={() => connect(app.id, restart)}
+          >
+            <BusyLabel busy={spinning} busyText={restart ? 'Restarting' : 'Connecting'}>
+              {label}
+            </BusyLabel>
+          </button>
+        </div>
+      </div>
+      {result && <p className={`onboarding-said ${result.kind === 'error' ? 'custom-error' : 'sint-help'}`}>{result.text}</p>}
+    </div>
+  );
+}
+
+function AssistantStep({ busy, results, connect }: ReturnType<typeof useConnectAssistant>) {
+  // The address itself, for an MCP app that isn't listed.
+  const [url, setUrl] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => void getAssistantMcp().then(r => setUrl(r.url), () => {}), []);
+  const copy = () =>
+    url &&
+    navigator.clipboard?.writeText(url).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    }, () => {});
+  return (
+    <>
+      <div className="sgroup">
+        <h3>Your AI assistant</h3>
+        <p className="slead">Works on this computer while this app is open. You can also do this later, in Settings under Connectors.</p>
+        {ASSISTANT_APPS.map(a => (
+          <AssistantRow key={a.id} app={a} result={results[a.id]} busy={busy} connect={connect} />
+        ))}
+        {url && (
+          <div className="onboarding-address">
+            <span className="srow2-sub">Another MCP app? Add this address:</span>
+            <input className="srow2-input" readOnly value={url} aria-label="MCP address" spellCheck={false} onFocus={e => e.currentTarget.select()} />
+            <button className="sbtn" onClick={copy}>
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="mtip onboarding-assistant-tip">
+        <Crayon shaft="M57 46 C 32 49, 17 40, 20 8" head="M11 19 C 14 15, 17 11, 20 6 C 23 11, 26 15, 30 19" />
+        <p className="mtip-text">
+          <b>THEN:</b> just ask it, like "make me an agent that answers my support emails"
+        </p>
+      </div>
+    </>
+  );
+}
+
+// Where you are: one dot per step, the current one long.
+function Steps({ step }: { step: Step }) {
+  return (
+    <span className="onboarding-steps" role="img" aria-label={`Step ${step === 'models' ? 1 : 2} of 2`}>
+      <span className={step === 'models' ? 'on' : ''} />
+      <span className={step === 'assistant' ? 'on' : ''} />
+    </span>
+  );
+}
+
 // The motion (styles.css, .onboarding): arriving, the logo flies in from the left
 // and the rest fades up after it; a connected AI's badge says Connecting, grey and
 // pulsing, until its test answers (no celebration when it does: Max, 2026-11-13);
-// Next launches the logo off to the right and the dashboard opens behind it
-// (App.tsx). Reduced motion: none of it.
+// between the steps the page slides out and the next one in, the logo hopping
+// the way it's going; Done (or Skip) on the last step launches the logo off to
+// the right and the dashboard opens behind it (App.tsx). Reduced motion: none of it.
 const LAUNCH_MS = 650;
 const ARRIVE_MS = 1400;
+const TURN_OUT_MS = 260;
+const TURN_IN_MS = 560;
+type Step = 'models' | 'assistant';
+type Turn = { dir: 'forward' | 'back'; phase: 'out' | 'in' };
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function Onboarding({ onDone }: { onDone: () => void }) {
   const { ok, rows, testing, failed } = useModelTests();
+  const assistant = useConnectAssistant();
+  // Connected, or its install asked for (Cursor, VS Code: Install is clicked there).
+  const assistantOk = Object.values(assistant.results).some(r => r.kind === 'done' || r.kind === 'asked');
+  const [step, setStep] = useState<Step>('models');
+  const [turn, setTurn] = useState<Turn | null>(null);
+  const timers = useRef<number[]>([]);
+  useEffect(() => () => timers.current.forEach(t => window.clearTimeout(t)), []);
   const [skipping, setSkipping] = useState(false);
   const [launching, setLaunching] = useState(false);
   // Arriving: on for its length, then off (left on, any later animation change replayed it).
@@ -154,15 +270,36 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     void setOnboarded().catch(() => {});
     onDone();
   };
-  // Next: the logo launches off to the right, then the app opens behind it.
+  // Done: the logo launches off to the right, then the app opens behind it.
   const launch = () => {
-    if (launching) return;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
+    if (launching || turn) return;
+    if (still()) return done();
     setLaunching(true);
-    window.setTimeout(done, LAUNCH_MS);
+    timers.current.push(window.setTimeout(done, LAUNCH_MS));
   };
+  // To the other step: this one slides out, then the next slides in.
+  const go = (to: Step) => {
+    if (launching || turn || to === step) return;
+    const dir = to === 'assistant' ? 'forward' : 'back';
+    const swap = () => {
+      setStep(to);
+      body.current?.scrollTo({ top: 0 });
+    };
+    if (still()) return swap();
+    setArriving(false);
+    setTurn({ dir, phase: 'out' });
+    timers.current.push(
+      window.setTimeout(() => {
+        swap();
+        setTurn({ dir, phase: 'in' });
+      }, TURN_OUT_MS),
+      window.setTimeout(() => setTurn(null), TURN_OUT_MS + TURN_IN_MS),
+    );
+  };
+  const ready = step === 'models' ? ok : assistantOk;
+  const turning = turn ? ` turn-${turn.dir} turn-${turn.phase}` : '';
   return (
-    <div className={`onboarding${arriving ? ' arriving' : ''}${ok ? ' ready' : ''}${launching ? ' launching' : ''}`} ref={root}>
+    <div className={`onboarding${arriving ? ' arriving' : ''}${ready ? ' ready' : ''}${launching ? ' launching' : ''}${turning}`} ref={root}>
       <div className={`onboarding-body${moreBelow ? ' more-below' : ''}`} ref={body}>
         <header className="onboarding-head">
           {/* The logo, as on extremely.agency (extremely-agency-site/logo.svg). */}
@@ -173,37 +310,61 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           <h1 className="onboarding-title">
             EXTREMELY <span>Autonomous Agents</span>
           </h1>
-          <p className="onboarding-lead">Connect an AI model to start: a plan you already pay for, or an API key.</p>
+          {step === 'models' ? (
+            <p className="onboarding-lead">Connect an AI model to start: a plan you already pay for, or an API key.</p>
+          ) : (
+            <p className="onboarding-lead">Now connect your AI assistant, and build agents, give them tasks and approve their work right from it.</p>
+          )}
         </header>
         <div className="onboarding-models ssection">
-          <ConnectionTests.Provider value={rows}>
-            <ModelConnectors />
-          </ConnectionTests.Provider>
+          {step === 'models' ? (
+            <ConnectionTests.Provider value={rows}>
+              <ModelConnectors />
+            </ConnectionTests.Provider>
+          ) : (
+            <AssistantStep {...assistant} />
+          )}
         </div>
       </div>
-      <footer className="onboarding-foot">
-        {!ok && !testing && failed.length > 0 && (
-          <p className="onboarding-failed">
-            {failed.map(f => `${f.name} didn't work: ${f.reason}`).join(' ')}
-          </p>
-        )}
-        {/* With one working there's nothing to skip: Skip and Next did the same thing. */}
-        {/* Someone joining a teammate's organization needs no AI of their own: Skip is their way in. */}
-        {!ok && (
-          <span className="onboarding-team-tip">
-            <span className="mtip-text">Joining an existing team? Skip this and sign in</span>
-            <Crayon className="onboarding-team-arrow" viewBox="0 0 60 50" shaft="M57 30 C 44 21, 26 20, 8 28" head="M17 19 C 14 22, 11 25, 6 29 C 11 32, 14 34, 18 38" />
-          </span>
-        )}
-        {!ok && (
-          <button className="sbtn onboarding-skip" onClick={() => setSkipping(true)}>
-            Skip
+      {step === 'models' ? (
+        <footer className="onboarding-foot">
+          <Steps step={step} />
+          {!ok && !testing && failed.length > 0 && <p className="onboarding-failed">{failed.map(f => `${f.name} didn't work: ${f.reason}`).join(' ')}</p>}
+          {/* With one working there's nothing to skip: Skip and Next did the same thing. */}
+          {/* Someone joining a teammate's organization needs no AI of their own: Skip is their way in. */}
+          {!ok && (
+            <span className="onboarding-team-tip">
+              <span className="mtip-text">Joining an existing team? Skip this and sign in</span>
+              <Crayon className="onboarding-team-arrow" viewBox="0 0 60 50" shaft="M57 30 C 44 21, 26 20, 8 28" head="M17 19 C 14 22, 11 25, 6 29 C 11 32, 14 34, 18 38" />
+            </span>
+          )}
+          {!ok && (
+            <button className="sbtn onboarding-skip" onClick={() => setSkipping(true)}>
+              Skip
+            </button>
+          )}
+          <button className="sbtn primary onboarding-next" disabled={!ok} onClick={() => go('assistant')}>
+            <BusyLabel busy={!ok && testing} busyText="Testing">
+              Next
+            </BusyLabel>
           </button>
-        )}
-        <button className="sbtn primary onboarding-next" disabled={!ok} onClick={launch}>
-          <BusyLabel busy={!ok && testing} busyText="Testing">Next</BusyLabel>
-        </button>
-      </footer>
+        </footer>
+      ) : (
+        <footer className="onboarding-foot">
+          <Steps step={step} />
+          <button className="sbtn onboarding-back" onClick={() => go('models')}>
+            Back
+          </button>
+          {!assistantOk && (
+            <button className="sbtn onboarding-skip" onClick={launch}>
+              Skip
+            </button>
+          )}
+          <button className="sbtn primary onboarding-next" disabled={!assistantOk} onClick={launch}>
+            Done
+          </button>
+        </footer>
+      )}
       {skipping && <SkipDialog onCancel={() => setSkipping(false)} onSkip={done} />}
     </div>
   );
