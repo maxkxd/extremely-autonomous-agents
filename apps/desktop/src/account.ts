@@ -440,6 +440,7 @@ export async function initAccount() {
   // Signed in: the email you sign in with is the one your agents reach you at.
   const email = accountEmail();
   if (person && email && person.email !== email) void local('/api/person', { profile: { ...person, email } }).catch(() => {});
+  accountKnown = true; // your organizations are known: the AI assistant's directory may be told (publishAssistantDirectory)
   // Hosted here but never registered (starting it was cut short): finish now.
   const unregistered = ownOrg();
   if (unregistered && state.hosting?.orgId === unregistered.id && !unregistered.host.registered) void hostHere(unregistered).then(refreshMe).catch(() => {});
@@ -758,13 +759,20 @@ async function carry(c: Carried) {
 
 // The organizations you're in, for the public MCP package (docs/mcp-server.md):
 // the app's own agency lists their addresses where it finds them. Sent when
-// they change; sign-out sends none.
-let published: string | null = null;
-export async function publishAssistantDirectory(orgs = teamOrgs()) {
-  const list = JSON.stringify(orgs.map(o => ({ id: o.id, name: o.name, role: o.role })));
-  if (list === published) return;
-  await local('/api/assistant/directory', { orgs: JSON.parse(list) });
-  published = list;
+// they change and again every couple of minutes, as this copy of the page (the
+// server lists what every open copy says: mcp-directory.ts); sign-out sends
+// none. Not until who you are has been worked out (initAccount): a start that
+// failed halfway leaves the list the server already has.
+const COPY = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+const RESEND_MS = 2 * 60_000;
+let accountKnown = false;
+let published: { list: string; at: number } | null = null;
+export async function publishAssistantDirectory(orgs?: OrgView[]) {
+  if (!orgs && !accountKnown) return;
+  const list = JSON.stringify((orgs ?? teamOrgs()).map(o => ({ id: o.id, name: o.name, role: o.role })));
+  if (published && list === published.list && Date.now() - published.at < RESEND_MS) return;
+  await local('/api/assistant/directory', { orgs: JSON.parse(list), copy: COPY });
+  published = { list, at: Date.now() };
 }
 
 // Started once, while the app is open. Carries messages for any organization

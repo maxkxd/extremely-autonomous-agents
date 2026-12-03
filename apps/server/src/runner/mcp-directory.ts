@@ -12,7 +12,7 @@ import { HOSTED_ORG } from '../hosting.js';
 // acts as them (remote-mcp.ts: carried by the app, through the relay for one
 // hosted elsewhere). The same addresses Settings > Connectors already gives
 // out, so it opens nothing new. Rewritten on start, when the app's
-// organizations change (sign-out empties them) and when an address is replaced.
+// organizations change (setDirectoryOrgs) and when an address is replaced.
 
 export type DirectoryOrg = { id: string; name: string; role: string };
 // router: the one address with every agency behind it (mcp-router.ts); the package
@@ -68,12 +68,50 @@ export async function writeMcpDirectory() {
 }
 
 // The organizations the app shows (it knows them from sign-in; this server doesn't).
-export async function setDirectoryOrgs(orgs: unknown) {
+//
+// More than one copy of the app's page can be open on this computer: the
+// desktop app's window, and the same page opened in a browser at this
+// server's address, which isn't signed in there. Each says which organizations
+// it's in (and says again every couple of minutes), and the directory lists
+// every one any copy said in the last 10 minutes. So a copy that isn't signed
+// in can't hide the organizations another one is in: it used to replace the
+// whole list, and the desktop app, seeing nothing of its own change, never said
+// it again. A copy signing out says none, which takes away only its own.
+// The list from before the server started counts as one more copy, said at
+// the start: so whichever copy speaks first after a restart, the desktop
+// window's organizations don't blink out before it has spoken.
+const SAID_FOR_MS = 10 * 60_000;
+const said = new Map<string, { orgs: DirectoryOrg[]; at: number }>();
+let startedAt = Date.now();
+let seeded = false;
+export const forgetDirectoryCopies = (now = Date.now()) => {
+  // tests: as if the server had just started
+  said.clear();
+  seeded = false;
+  startedAt = now;
+};
+
+export async function setDirectoryOrgs(orgs: unknown, copy: unknown = 'app', now = Date.now()) {
+  if (!seeded) {
+    seeded = true;
+    said.set(' before start', { orgs: getSetting<DirectoryOrg[]>(ORGS_KEY, []), at: startedAt });
+  }
   const clean = (Array.isArray(orgs) ? orgs : [])
     .filter((o): o is DirectoryOrg => !!o && typeof o.id === 'string' && !!o.id.trim())
     .slice(0, 50)
     .map(o => ({ id: o.id.slice(0, 100), name: String(o.name ?? o.id).slice(0, 200), role: ['owner', 'admin', 'member'].includes(String(o.role)) ? String(o.role) : 'member' }));
-  if (JSON.stringify(clean) !== JSON.stringify(getSetting<DirectoryOrg[]>(ORGS_KEY, []))) setSetting(ORGS_KEY, clean);
-  await writeMcpDirectory();
-  return { agencies: clean.length + 1 };
+  const key = (typeof copy === 'string' && copy.trim() ? copy : 'app').slice(0, 100);
+  said.delete(key); // the latest last, so it's the one kept when copies disagree on a name or role
+  said.set(key, { orgs: clean, at: now });
+  for (const [k, v] of said) if (now - v.at > SAID_FOR_MS) said.delete(k);
+  while (said.size > 20) said.delete(said.keys().next().value!);
+  const byId = new Map<string, DirectoryOrg>();
+  for (const { orgs: list } of said.values()) for (const o of list) byId.set(o.id, o);
+  // In a steady order, so copies taking turns don't rewrite the file each time.
+  const listed = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  if (JSON.stringify(listed) !== JSON.stringify(getSetting<DirectoryOrg[]>(ORGS_KEY, []))) {
+    setSetting(ORGS_KEY, listed);
+    await writeMcpDirectory();
+  }
+  return { agencies: listed.length + 1 };
 }

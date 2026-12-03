@@ -109,8 +109,12 @@ AI app ──stdio──> agency-mcp ──http 127.0.0.1──> the app on this
    (a `remoteMcpUrl` one, carried by the app, for every organisation, the
    one hosted on this computer too). The server doesn't know your
    organisations, so the desktop app tells it (`POST /api/assistant/directory`,
-   this computer only) when they change. Sign-out sends none, so it drops the
-   org entries. It's also rewritten when the standing address is replaced.
+   this computer only) when they change, and again every couple of minutes.
+   Each open copy of the app's page (the desktop window, or the same page in a
+   browser) speaks for itself, and the file lists every organisation any copy
+   named in the last 10 minutes, so a copy that isn't signed in can't hide
+   another's. Sign-out sends none, which drops only that copy's. It's also
+   rewritten when the standing address is replaced.
 2. **`EXTREMELY_MCP_URL`**, an override for a self-hosted org or testing. It
    takes one address and skips the file.
 3. **Nothing found or not answering**: `initialize` and `tools/list` still

@@ -591,8 +591,8 @@ export const runnerRoutes: Record<string, Route> = {
   // The organizations the app shows, for the public MCP package's directory (mcp-directory.ts).
   'POST /api/assistant/directory': async (_req, _q, body) => {
     if (currentActor().via !== 'local') throw new AccessError(403, 'Only from this computer.');
-    const { orgs } = await body<{ orgs: unknown }>();
-    return setDirectoryOrgs(orgs);
+    const { orgs, copy } = await body<{ orgs: unknown; copy?: unknown }>();
+    return setDirectoryOrgs(orgs, copy);
   },
   // Who the host is (until orgs exist, whoever runs the app): agents made from the IDE are theirs.
   'POST /api/settings/host-person': async (_req, _q, body) => {
