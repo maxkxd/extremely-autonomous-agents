@@ -858,7 +858,7 @@ export const runnerRoutes: Record<string, Route> = {
     return openForPerson(b.profile, b.url);
   },
 
-  // --- The agents' password store (Settings > Connectors > Signed-in browser > Passwords): owners and admins (access.ts) ---
+  // --- The agents' password store (Settings > Accounts): owners and admins (access.ts) ---
   'GET /api/passwords': async () => ({ passwords: listPasswords(), profiles: listBrowsers().map(b => b.n) }),
   'POST /api/passwords/reveal': async (_req, _q, body) => {
     const { id } = await body<{ id: string }>();

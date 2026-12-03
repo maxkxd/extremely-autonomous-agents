@@ -39,6 +39,7 @@ import {
   type TunnelState,
 } from './builder';
 import { Working } from './Busy';
+import { matches, queryWords, SearchBox } from './search';
 import { notify } from './Notices';
 import { every } from './poll';
 import { scrollToCard, whenOpened } from './scrollToCard';
@@ -48,7 +49,17 @@ import { scrollToCard, whenOpened } from './scrollToCard';
 // use whichever is connected; it works keyless from the start); anything else
 // is added as an MCP server by its
 // address, or later by the Agency Engineer. Keys go here, never in a chat.
-export function Integrations({ onOpenApproval, focus, onFocused }: { onOpenApproval: (id: string) => void; focus?: string | null; onFocused?: () => void }) {
+export function Integrations({
+  onOpenApproval,
+  focus,
+  onFocused,
+  query = '',
+}: {
+  onOpenApproval: (id: string) => void;
+  focus?: string | null;
+  onFocused?: () => void;
+  query?: string; // Connectors' search: only the rows it matches
+}) {
   const [view, setView] = useLastSeen<IntegrationsView | null>('integrations:view', null);
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -92,30 +103,37 @@ export function Integrations({ onOpenApproval, focus, onFocused }: { onOpenAppro
   if (error && !view) return <p className="custom-error">{error}</p>;
   if (!view) return <SkelRows n={4} h={54} what="integrations" />;
   // A hidden one you were sent to still shows: there's nothing to land on otherwise.
-  const shown = view.integrations.filter(i => !i.unused || i.id === focus || i.id === landed);
+  const words = queryWords(query);
+  const shown = view.integrations.filter(
+    i => (!i.unused || i.id === focus || i.id === landed) && matches(words, i.name, i.what, i.id, i.keyFrom?.name, 'integration service'),
+  );
   return (
     <>
       {/* Its own group: it's how you reach the agency, not a service agents use. */}
-      <AgencyMcp />
-      <div className="sgroup">
-        <h3>Integrations</h3>
-        <p className="slead">Services agents can use. Add any service that has an MCP server by its address.</p>
-        <ul className="sconnectors">
-          {/* What acts on the host's computer is the owner's and admins' (access.ts). */}
-          {isAdmin() && <CodePlugins />}
-          {isAdmin() && view.integrations.some(i => i.events.some(e => e.webhook)) && <WebhookTunnel tunnel={events.tunnel} onChange={t => setEvents(v => ({ ...v, tunnel: t }))} />}
-          {shown.map(i => (
-            <IntegrationRow key={i.id} i={i} refresh={refresh} onDisconnected={onDisconnected} open={openId === i.id} setOpen={o => setOpenId(o ? i.id : null)} onOpenApproval={onOpenApproval} events={events.events} />
+      <AgencyMcp words={words} />
+      {(!words.length || shown.length > 0) && (
+        <div className="sgroup">
+          <h3>Integrations</h3>
+          <p className="slead">Services agents can use. Add any service that has an MCP server by its address.</p>
+          <ul className="sconnectors">
+            {/* What acts on the host's computer is the owner's and admins' (access.ts). */}
+            {isAdmin() && !words.length && <CodePlugins />}
+            {isAdmin() && !words.length && view.integrations.some(i => i.events.some(e => e.webhook)) && (
+              <WebhookTunnel tunnel={events.tunnel} onChange={t => setEvents(v => ({ ...v, tunnel: t }))} />
+            )}
+            {shown.map(i => (
+              <IntegrationRow key={i.id} i={i} refresh={refresh} onDisconnected={onDisconnected} open={openId === i.id} setOpen={o => setOpenId(o ? i.id : null)} onOpenApproval={onOpenApproval} events={events.events} />
+            ))}
+            {!words.length && <AddMcp refresh={refresh} open={openId === 'add'} setOpen={o => setOpenId(o ? 'add' : null)} />}
+          </ul>
+          {view.problems.map(p => (
+            <p key={p.file} className="custom-error">
+              {p.file} couldn't be loaded: {p.error}
+            </p>
           ))}
-          <AddMcp refresh={refresh} open={openId === 'add'} setOpen={o => setOpenId(o ? 'add' : null)} />
-        </ul>
-        {view.problems.map(p => (
-          <p key={p.file} className="custom-error">
-            {p.file} couldn't be loaded: {p.error}
-          </p>
-        ))}
-      </div>
-      {isAdmin() && <BrowserCard />}
+        </div>
+      )}
+      {isAdmin() && <BrowserCard words={words} />}
     </>
   );
 }
@@ -605,7 +623,7 @@ function CodePlugins() {
 }
 
 // MCP, connect your AI assistant (assistants.tsx): also onboarding's second step.
-function AgencyMcp() {
+function AgencyMcp({ words }: { words: string[] }) {
   const [url, setUrl] = useLastSeen<string | null>('integrations:mcp-url', null);
   const { busy, last: said, connect } = useConnectAssistant();
   const [copied, setCopied] = useState(false);
@@ -618,13 +636,17 @@ function AgencyMcp() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     }, () => {});
+  // Searching: the group when its heading matches, else only the apps that do.
+  const whole = matches(words, 'MCP connect your AI assistant agency address');
+  const apps = whole ? ASSISTANT_APPS : ASSISTANT_APPS.filter(a => matches(words, a.name, a.what, a.id));
+  if (!apps.length) return null;
   return (
     <div className="sgroup">
       <h3>MCP (connect your AI assistant)</h3>
       <p className="slead">Your agencies in the AI app you already use, acting as you. Works on this computer while this app is open.</p>
       <div className="smcp">
         <div className="smcp-apps">
-          {ASSISTANT_APPS.map(a => (
+          {apps.map(a => (
             <button key={a.id} className="sbtn" disabled={!!busy} onClick={() => connect(a.id)}>
               {a.logo}
               {busy === a.id ? <Working text="Connecting" /> : `Connect ${a.name}`}
@@ -890,7 +912,7 @@ const PAIR_WAIT_MS = 10 * 60_000; // a pairing code's life
 // profiles, paired through the EXTREMELY extension, and the agents' profiles, which the
 // app opens itself (Open when one is offline). Agents work there in collapsed tab
 // groups of their own; the person's tabs are never touched.
-function BrowserCard() {
+function BrowserCard({ words }: { words: string[] }) {
   const [view, setView] = useLastSeen<BrowsersView | null>('integrations:browsers', null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<'here' | 'other' | null>(null);
@@ -908,8 +930,10 @@ function BrowserCard() {
   const [waiting, setWaiting] = useState<{ known: Map<number, number | undefined>; until: number } | null>(null);
   const waitRef = useRef(waiting);
   waitRef.current = waiting;
-  const load = () =>
-    getBrowsers().then(
+  const load = () => {
+    // Each browser's count of agents' accounts (Settings > Accounts lists them).
+    getPasswords().then(setSaved, () => {});
+    return getBrowsers().then(
       v => {
         setView(v);
         setError(null);
@@ -925,6 +949,7 @@ function BrowserCard() {
       },
       e => setError((e as Error).message),
     );
+  };
   useEffect(() => {
     void load();
     return every(load, 5000);
@@ -996,6 +1021,8 @@ function BrowserCard() {
   const browsers = view?.browsers ?? [];
   const online = browsers.filter(b => b.online).length;
   const stores = view?.storeLinks ?? {};
+  // Searching: shown when the words are about browsers, or name one of them.
+  if (words.length && !matches(words, 'Browser Chrome Edge Chromium profile extension', ...browsers.map(b => b.name))) return null;
   return (
     <div className="sgroup">
       <h3 className="sbrowser-head">
@@ -1106,16 +1133,18 @@ function BrowserCard() {
         )}
       </div>
       {error && <p className="custom-error">{error}</p>}
-      <Passwords onRows={setSaved} />
+      <p className="sint-help">The accounts agents use in these browsers are in Settings, under Accounts.</p>
     </div>
   );
 }
 
-// The agents' accounts and passwords: who made each, in which browser. Revealed one at
-// a time; agents never see them (they type them straight into the page).
-function Passwords({ onRows }: { onRows: (rows: SavedPassword[]) => void }) {
-  const [rows, setRowsState] = useLastSeen<SavedPassword[] | null>('integrations:passwords', null);
-  const setRows = (r: SavedPassword[]) => (setRowsState(r), onRows(r));
+// Settings > Accounts: the agents' accounts and passwords, who made each, in which
+// browser. Revealed one at a time; agents never see them (they type them straight
+// into the page). Searched like Tools: every word in the site, username, browser,
+// who made it or its note.
+export function AgentAccounts() {
+  const [rows, setRows] = useLastSeen<SavedPassword[] | null>('integrations:passwords', null);
+  const [query, setQuery] = useState('');
   const [shown, setShown] = useState<Record<string, string>>({});
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ site: '', username: '', password: '' });
@@ -1137,11 +1166,15 @@ function Passwords({ onRows }: { onRows: (rows: SavedPassword[]) => void }) {
       const pw = await revealPassword(id);
       setShown(v => ({ ...v, [id]: pw }));
     });
+  const words = queryWords(query);
+  const listed = rows?.filter(r => matches(words, r.site, r.username, `browser ${r.profile}`, r.agent_id, r.agent_id ? 'made by' : 'added by a person', r.note));
+  if (!rows) return error ? <p className="custom-error">{error}</p> : <SkelRows n={4} h={46} what="accounts" />;
   return (
     <>
-      <h3 className="ssub">Passwords</h3>
+      <SearchBox value={query} onChange={setQuery} label="Search accounts" />
+      {words.length > 0 && !listed?.length && <p className="snotes-empty">No accounts match "{query}".</p>}
       <ul className="sconnectors spasswords">
-        {rows?.map(r => (
+        {listed?.map(r => (
           <li key={r.id}>
             <span className="sconn-name">
               {r.site} <span className="muted">{r.username}</span>
@@ -1168,9 +1201,9 @@ function Passwords({ onRows }: { onRows: (rows: SavedPassword[]) => void }) {
             </span>
           </li>
         ))}
-        {rows && !rows.length && !adding && (
+        {!rows.length && !words.length && !adding && (
           <li>
-            <span className="sconn-what">No accounts yet.</span>
+            <span className="sconn-what">No accounts yet. Agents save the ones they make here, or add one you already have.</span>
           </li>
         )}
         {adding && (

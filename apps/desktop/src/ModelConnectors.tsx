@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState } from 'r
 import { AlertTriangle, Cpu, ExternalLink } from 'lucide-react';
 import { useOffline } from './offline';
 import { useLastSeen } from './lastSeen';
+import { matches, queryWords } from './search';
 import { modelsChanged } from './NoModels';
 import {
   siAnthropic,
@@ -101,7 +102,9 @@ function Logo({ id }: { id: string }) {
 
 const SIGN_IN_WAIT_MS = 5 * 60_000;
 
-export function ModelConnectors() {
+// query: Settings > Connectors' search - only the rows it matches, and only the
+// groups that still have one. Onboarding passes none.
+export function ModelConnectors({ query = '' }: { query?: string }) {
   const [list, setList] = useLastSeen<Connection[] | null>('models:connections', null);
   const [error, setError] = useState<string | null>(null);
   const refresh = () => getConnections().then(setList, e => setError((e as Error).message));
@@ -151,45 +154,53 @@ export function ModelConnectors() {
   useEffect(() => () => clearInterval(watching.current), []);
 
   if (!list) return error ? <p className="custom-error">{error}</p> : <SkelRows n={5} h={54} what="model connections" />;
-  const group = (kind: Connection['kind']) => list.filter(c => c.kind === kind);
+  const words = queryWords(query);
+  const HEADING = { plan: 'Your AI plans subscription', key: 'API keys', local: 'On this computer local' };
+  const group = (kind: Connection['kind']) => list.filter(c => c.kind === kind && matches(words, c.name, c.what, c.id, c.label, HEADING[kind], 'AI model'));
   return (
     <>
-      <div className="sgroup">
-        <h3>Your AI plans</h3>
-        <p className="slead">Use a subscription you already pay for. Each connects through the provider's own sign-in.</p>
-        {group('plan').map(c => (
-          <PlanRow key={c.id} c={c} refresh={refresh} watch={watch} waiting={waiting === c.id} />
-        ))}
-      </div>
-      <CrayonTip />
-      <div className="sgroup">
-        <h3>API keys</h3>
-        {group('key').map(c => (
-          <KeyRow
-            key={c.id}
-            c={c}
-            refresh={refresh}
-            watch={watch}
-            waiting={waiting === c.id}
-            open={openId === c.id}
-            setOpen={o => setOpenId(o ? c.id : null)}
-          />
-        ))}
-      </div>
-      <div className="sgroup">
-        <h3>On this computer</h3>
-        {group('local').map(c => (
-          <KeyRow
-            key={c.id}
-            c={c}
-            refresh={refresh}
-            watch={watch}
-            waiting={waiting === c.id}
-            open={openId === c.id}
-            setOpen={o => setOpenId(o ? c.id : null)}
-          />
-        ))}
-      </div>
+      {group('plan').length > 0 && (
+        <div className="sgroup">
+          <h3>Your AI plans</h3>
+          <p className="slead">Use a subscription you already pay for. Each connects through the provider's own sign-in.</p>
+          {group('plan').map(c => (
+            <PlanRow key={c.id} c={c} refresh={refresh} watch={watch} waiting={waiting === c.id} />
+          ))}
+        </div>
+      )}
+      {!words.length && <CrayonTip />}
+      {group('key').length > 0 && (
+        <div className="sgroup">
+          <h3>API keys</h3>
+          {group('key').map(c => (
+            <KeyRow
+              key={c.id}
+              c={c}
+              refresh={refresh}
+              watch={watch}
+              waiting={waiting === c.id}
+              open={openId === c.id}
+              setOpen={o => setOpenId(o ? c.id : null)}
+            />
+          ))}
+        </div>
+      )}
+      {group('local').length > 0 && (
+        <div className="sgroup">
+          <h3>On this computer</h3>
+          {group('local').map(c => (
+            <KeyRow
+              key={c.id}
+              c={c}
+              refresh={refresh}
+              watch={watch}
+              waiting={waiting === c.id}
+              open={openId === c.id}
+              setOpen={o => setOpenId(o ? c.id : null)}
+            />
+          ))}
+        </div>
+      )}
     </>
   );
 }

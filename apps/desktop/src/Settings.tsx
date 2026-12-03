@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Building2, Check, ChevronDown, ChevronRight, Gauge, LogIn, LogOut, Plug, Plus, Search, Trash2, User, UserRound, Wrench, X } from 'lucide-react';
+import { Building2, Check, ChevronDown, ChevronRight, Gauge, KeyRound, LogIn, LogOut, Plug, Plus, Trash2, User, UserRound, Wrench, X } from 'lucide-react';
 import { ACCOUNT, AGENTS, rangeDays, rangeLabel, type TimeRange } from './data';
 import { RangePicker } from './RangePicker';
 import { peek, remember, useLastSeen } from './lastSeen';
@@ -45,7 +45,8 @@ import { openSignIn } from './SignIn';
 import { DEPARTMENT_ICON } from './Sidebar';
 import { AI_IDES, IdeLogo, setYourIde, yourIde, type IdeId } from './Requests';
 import { ModelConnectors } from './ModelConnectors';
-import { Integrations } from './Integrations';
+import { AgentAccounts, Integrations } from './Integrations';
+import { matches, queryWords, SearchBox } from './search';
 import { useDismiss } from './useDismiss';
 import { ACCEPT, removePhoto, setPhoto, usePhoto } from './photo';
 import { Skel, SkelFields, SkelRows } from './Skeleton';
@@ -73,13 +74,15 @@ import { useGrow } from './grow';
 import { BusyLabel, Working } from './Busy';
 import { scrollToCard, whenOpened } from './scrollToCard';
 
-export type SettingsSection = 'account' | 'organization' | 'usage' | 'connectors' | 'tools';
+export type SettingsSection = 'account' | 'organization' | 'usage' | 'connectors' | 'accounts' | 'tools';
 
 const SECTIONS: { id: SettingsSection; label: string; Icon: typeof User }[] = [
   { id: 'account', label: 'Account', Icon: User },
   { id: 'organization', label: 'Organization', Icon: Building2 },
   { id: 'usage', label: 'Usage', Icon: Gauge },
   { id: 'connectors', label: 'Connectors', Icon: Plug },
+  // The agents' accounts on websites (the password store): the owner's and admins' (access.ts).
+  { id: 'accounts', label: 'Accounts', Icon: KeyRound },
   { id: 'tools', label: 'Tools', Icon: Wrench },
 ];
 
@@ -122,7 +125,7 @@ export function Settings({
       <div className="settings" role="dialog" aria-label="Settings">
         <nav className="settings-nav">
           <div className="settings-nav-title">Settings</div>
-          {SECTIONS.map(({ id, label, Icon }) => (
+          {SECTIONS.filter(s => s.id !== 'accounts' || isAdmin()).map(({ id, label, Icon }) => (
             <button key={id} className={`settings-nav-item${section === id ? ' on' : ''}`} onClick={() => onSection(id)}>
               <Icon size={16} strokeWidth={1.8} />
               {label}
@@ -144,6 +147,7 @@ export function Settings({
           {section === 'organization' && <OrganizationSection onOrgChange={onOrgChange} chatOpen={chatOpen} />}
           {section === 'usage' && <UsageSection />}
           {section === 'connectors' && <ConnectorsSection onOpenApproval={onOpenApproval} focus={focusIntegration} onFocused={onFocused} />}
+          {section === 'accounts' && isAdmin() && <AccountsSection />}
           {section === 'tools' && <ToolsSection focus={focusTool} onFocused={onToolFocused} />}
         </div>
       </div>
@@ -1474,13 +1478,8 @@ function ToolsSection({ focus, onFocused }: { focus?: string | null; onFocused?:
     }
   };
   // Every word typed must appear in the tool's name, service, description, id or one of its agents.
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = !tools
-    ? []
-    : tools.filter(t => {
-        const hay = `${t.name} ${t.source} ${t.does} ${t.id} ${t.agents.map(a => a.name).join(' ')}`.toLowerCase();
-        return words.every(w => hay.includes(w));
-      });
+  const words = queryWords(query);
+  const shown = !tools ? [] : tools.filter(t => matches(words, t.name, t.source, t.does, t.id, ...t.agents.map(a => a.name)));
   return (
     <section className="ssection">
       <h2>Tools</h2>
@@ -1493,10 +1492,7 @@ function ToolsSection({ focus, onFocused }: { focus?: string | null; onFocused?:
         <p className="snotes-empty">No agent uses any tools yet.</p>
       ) : (
         <>
-        <label className="model-search stools-search">
-          <Search size={14} />
-          <input value={query} placeholder="Search tools" aria-label="Search tools" onChange={e => setQuery(e.target.value)} />
-        </label>
+        <SearchBox value={query} onChange={setQuery} label="Search tools" />
         {!shown.length && <p className="snotes-empty">No tools match "{query}".</p>}
         <ul className="stools">
           {shown.map(t => {
@@ -1562,30 +1558,69 @@ function jumpTo(from: HTMLElement, heading: string) {
 
 function ConnectorsSection({ onOpenApproval, focus, onFocused }: { onOpenApproval: (id: string) => void; focus?: string | null; onFocused?: () => void }) {
   const off = useOffline();
+  // Searched like Tools: each part shows only the rows that match, and hides when none do.
+  const [query, setQuery] = useState('');
+  // A filter must not hide the integration being brought into view.
+  useEffect(() => void (focus && setQuery('')), [focus]);
+  const searching = queryWords(query).length > 0;
+  // Nothing left on the page: say so (the parts load on their own, so it's looked at, not counted).
+  const page = useRef<HTMLElement>(null);
+  const [none, setNone] = useState(false);
+  useEffect(() => {
+    const el = page.current;
+    if (!el || !searching) return setNone(false);
+    const look = () => setNone(!el.querySelector('.sgroup'));
+    look();
+    const watch = new MutationObserver(look);
+    watch.observe(el, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [searching]);
   return (
-    <section className="ssection">
+    <section className="ssection" ref={page}>
       <h2>Connectors</h2>
       <p className="slead">
         Keys and sign-ins go here - never in a chat with an agent.
         {/* Whose they are: one Disconnect is everyone's. */}
         {ACCOUNT.org && <> Shared by everyone in {ACCOUNT.org.name}.</>}
       </p>
+      <SearchBox value={query} onChange={setQuery} label="Search connectors" />
       {/* A long page: straight to each part. */}
-      <nav className="sjump" aria-label="Parts of this page">
-        {['Your AI plans', 'API keys', 'Integrations'].map(h => (
-          <button key={h} className="slink" onClick={e => jumpTo(e.currentTarget, h)}>
-            {h === 'Your AI plans' ? 'AI plans' : h}
-          </button>
-        ))}
-      </nav>
+      {!searching && (
+        <nav className="sjump" aria-label="Parts of this page">
+          {['Your AI plans', 'API keys', 'Integrations'].map(h => (
+            <button key={h} className="slink" onClick={e => jumpTo(e.currentTarget, h)}>
+              {h === 'Your AI plans' ? 'AI plans' : h}
+            </button>
+          ))}
+        </nav>
+      )}
+      {none && <p className="snotes-empty">No connectors match "{query}".</p>}
       {/* The AI models the host runs everyone's agents on: the owner's and admins' to change. */}
       {!isAdmin() && <p className="slocked-note">Only the owner or an admin can change the AI models.</p>}
       {/* Kept on the host: nothing here changes while it's offline. */}
       <fieldset className="soffline" disabled={!!off} title={off ?? undefined}>
         <fieldset className="slocked" disabled={!isAdmin()}>
-          <ModelConnectors />
+          <ModelConnectors query={query} />
         </fieldset>
-        <Integrations onOpenApproval={onOpenApproval} focus={focus} onFocused={onFocused} />
+        <Integrations onOpenApproval={onOpenApproval} focus={focus} onFocused={onFocused} query={query} />
+      </fieldset>
+    </section>
+  );
+}
+
+// --- Accounts ----------------------------------------------------------------
+
+function AccountsSection() {
+  const off = useOffline();
+  return (
+    <section className="ssection">
+      <h2>Accounts</h2>
+      <p className="slead">
+        The accounts agents use on websites, and their passwords. Agents never see a password: they type it straight into the page.
+      </p>
+      {/* Kept on the host: nothing here changes while it's offline. */}
+      <fieldset className="soffline" disabled={!!off} title={off ?? undefined}>
+        <AgentAccounts />
       </fieldset>
     </section>
   );
