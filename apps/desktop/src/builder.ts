@@ -415,7 +415,7 @@ export async function openBrowserConnect(link: string): Promise<{ ok: boolean }>
   return data;
 }
 
-// The agents' password store (Settings > Connectors > Passwords): owners and admins.
+// The agents' password store (Settings > Accounts): owners and admins.
 // `profile` is the browser number (the numbers carried over from profiles).
 export type SavedPassword = { id: string; site: string; username: string; profile: number; agent_id: string | null; note: string | null; created_at: number };
 export const getPasswords = () => request<{ passwords: SavedPassword[] }>('/api/passwords').then(r => r.passwords);

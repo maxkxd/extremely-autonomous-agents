@@ -280,7 +280,7 @@ test('every "Settings > ..." place the app tells people or agents about is a rea
   const { readdir, readFile } = await import('node:fs/promises');
   const { join } = await import('node:path');
   // Settings' sections (apps/desktop/src/Settings.tsx SECTIONS).
-  const sections = new Set(['Account', 'Organization', 'Usage', 'Connectors', 'Tools']);
+  const sections = new Set(['Account', 'Organization', 'Usage', 'Connectors', 'Accounts', 'Tools']);
   const src = join(dirname(fileURLToPath(import.meta.url)), '..');
   const files: string[] = [];
   const walk = async (dir: string) => {
