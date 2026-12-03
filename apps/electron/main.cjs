@@ -186,6 +186,22 @@ function startServer() {
   });
 }
 
+// Before the agency stops (quit, update): every agent tab in the browsers closes, the
+// hosted organization's agency's too. The agents' browsers stay open after the app, and
+// a tab nothing knows any more would sit there for good. Pages kept for the person stay.
+// A few seconds at most: quitting never waits on a browser that doesn't answer.
+let tabsClosed = false;
+async function closeAgentTabs() {
+  if (tabsClosed || !server) return;
+  tabsClosed = true;
+  const post = p =>
+    within(
+      fetch(ORIGIN + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => {}),
+      4000,
+    );
+  await Promise.all([post('/api/browser/close-agent-tabs'), post('/hosted/api/browser/close-agent-tabs')]);
+}
+
 // Stopped with everything it started (an organisation's agency it hosts, tools' processes).
 function stopServer() {
   if (!server) return Promise.resolve();
@@ -334,6 +350,7 @@ function createTray() {
 
 async function quit() {
   quitting = true;
+  await closeAgentTabs();
   await stopServer();
   app.quit();
 }
@@ -398,6 +415,7 @@ async function restartAndUpdate(autoUpdater) {
     return 'again';
   }
   quitting = true;
+  await closeAgentTabs();
   await stopServer();
   // Still here a while later: the install didn't happen.
   const timer = setTimeout(() => updateFailed?.(new Error('The update did not start.')), 120_000);
@@ -406,6 +424,7 @@ async function restartAndUpdate(autoUpdater) {
     updateFailed = null;
     updating = false;
     quitting = false;
+    tabsClosed = false;
     log().write(`update failed: ${e?.message ?? e}\n`);
     tray?.setToolTip('Extremely Autonomous Agents');
     restarts = 0;
@@ -578,8 +597,14 @@ app.on('activate', () => show());
 app.on('window-all-closed', () => {
   // The tray keeps it running.
 });
-app.on('before-quit', () => {
+app.on('before-quit', event => {
   quitting = true;
+  // Quit some other way (an update installing on quit, the system menu): agent tabs
+  // close first, then the quit goes on.
+  if (server && !tabsClosed) {
+    event.preventDefault();
+    void closeAgentTabs().finally(() => app.quit());
+  }
 });
 // However it ends (signing out of Windows, a crash in here), the agency doesn't outlive it.
 app.on('will-quit', () => {

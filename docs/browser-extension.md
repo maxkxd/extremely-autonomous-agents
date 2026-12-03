@@ -31,7 +31,7 @@ The server talks to an online browser exactly as it used to talk to a browser's 
 
 Server to extension:
 - `{ "id": 7, "method": "Page.navigate", "params": {...}, "sessionId": "t:123" }`, a command.
-- `{ "type": "hello-ok", "browser": 2, "name": "Chrome - Work", "protocol": 1 }`, the reply to `hello`.
+- `{ "type": "hello-ok", "browser": 2, "name": "Chrome - Work", "protocol": 1 }`, the reply to `hello`. For an agents' profile the app opened it also carries `"managed": true` (never for a person's own browser).
 - `{ "type": "paired", "token": "...", "browser": 2, "name": "..." }`, the reply to `pair`.
 - `{ "type": "error", "error": "..." }`, then the server closes.
 
@@ -118,11 +118,16 @@ What `chrome.debugger` can't do, or what would reach past the tab, is reported a
 ### Restored tabs after a restart
 
 Chrome may restore the last session. The agent tabs and groups come back with new tab ids, which nothing knows, so they'd sit in the person's window for good. So:
-- At the start of a browser session (no session state yet), the extension takes the record as "last session" and starts a new record.
-- On `chrome.runtime.onStartup`, and on each agency's first connection (`hello-ok`) in the session, it looks at every tab in a group. A tab is a restored agent tab only when its group's title and color match a recorded group **and** its address matches a recorded agent tab of that group.
+- At the start of a browser session (no session state yet), the extension takes the record as "last session". The new record holds this session's agent tabs plus last session's not swept yet, so a second restart before the sweep loses nothing.
+- On `chrome.runtime.onStartup`, a few times in the minutes after (Chrome restores tabs over a while), and on each agency connection (`hello-ok`), it looks at every tab in a group. A tab is a restored agent tab only when its group's title and color match a recorded group **and** its address matches a recorded agent tab of that group.
 - A restored agent tab is closed. A restored "Waiting on you" tab (group key `waiting`) is the person's: it stays open and is taken out of the group, a normal tab. The server has already counted kept pages as lost.
 - Nothing else is touched: a tab of the person's, one in a group of theirs, or one an agency opened in this session.
-- An agency's part of the record is used once, on its first connection; a removed pairing's is dropped. A worker restart within the same browser session sweeps nothing.
+- Each recorded tab is swept once (one entry, one tab). What isn't found stays for later sweeps, and is dropped about two minutes into the session, once the restore has settled. A removed pairing's is dropped. A worker restart within the same browser session sweeps nothing.
+- In an agents' profile (`managed` on `hello-ok`, remembered in `chrome.storage.local`) the same sweeps also take any tab in a group that no agent tab of this session is in and that the extension doesn't know: an agent tab left behind, which nothing else would ever close. It is looked at twice, a few seconds apart, so a popup being adopted isn't taken. A "Waiting on you" one stays open, out of its group; the rest close. The person's own browser never does this.
+
+### Quitting and updating
+
+Before the desktop app quits or installs an update it calls `POST /api/browser/close-agent-tabs` (and the hosted organization's agency's), allowed only from the computer itself. Every agent tab closes, runs' included; pages kept for the person and ones an agent kept open stay. It waits a few seconds at most.
 
 ### Tab groups and closing
 

@@ -24,6 +24,9 @@ const relay = createRelay(chrome, sendTo, {
   userAgent: navigator.userAgent,
   version: VERSION,
   onChange: () => void badge(),
+  // After a browser restart, restored agent tabs are looked for again as Chrome brings
+  // them back (relay.js, tidy).
+  resweepMs: [5_000, 30_000, 150_000],
 });
 relay.listen();
 
@@ -131,9 +134,12 @@ function online(url, c, ws, msg) {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
   }, PING_MS);
   void rememberNumber(url, msg);
-  // The first time this agency is online since the browser started: agent tabs of its
-  // that Chrome brought back from last time are closed (relay.js, sweepRestored).
-  void relay.sweepRestored(url).catch(e => console.error('[eaa] tidying restored agent tabs', e?.message));
+  // Agent tabs of its that Chrome brought back from last time are closed, and in an
+  // agents' profile (the agency says so) any agent tab left behind (relay.js, tidy).
+  void (async () => {
+    if (msg?.managed === true) await relay.setAgentsProfile(true);
+    await relay.tidy(url);
+  })().catch(e => console.error('[eaa] tidying restored agent tabs', e?.message));
   void badge();
 }
 

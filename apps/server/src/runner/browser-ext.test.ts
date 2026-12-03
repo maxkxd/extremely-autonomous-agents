@@ -14,6 +14,7 @@ import {
   agentTabCount,
   doneWithKeptPage,
   cleanUpBrowsers,
+  closeAgentTabs,
   closeRequestsWithLostPages,
   CONNECT_A_BROWSER,
   GOOGLE_SIGN_IN,
@@ -864,4 +865,20 @@ test("web search's free allowance used up: the search runs in the agent's own br
   assert.equal(all("SELECT id FROM requests WHERE what LIKE 'Add a key%' AND status = 'open'").length, 0, 'no key asked for');
   await runEnded('r-search-1');
   await __setBrowserConnForTest(41, null);
+});
+
+test("the app quitting: every agent tab closes, a running run's too; a kept page stays", async () => {
+  const b = new FakeBrowser();
+  await __setBrowserConnForTest(9, b, 'Chrome - Quitting');
+  const c = ctx('r-quit', agent('zz-ext-q', 'Quitter'));
+  b.next = { captcha: true };
+  await call('open', { url: 'https://example.com/signup', browser: 9 }, c);
+  const kept = [...b.tabs.keys()].at(-1)!;
+  await call('show_person', { what: 'Pass the CAPTCHA to finish the sign-up', why: 'All filled in', browser: 9 }, c);
+  await call('open', { url: 'https://example.com/working', browser: 9 }, c); // the run is still going
+  assert.equal(b.tabs.size, 2);
+  assert.deepEqual(await closeAgentTabs(), { pages: 1 });
+  assert.deepEqual([...b.tabs.keys()], [kept]);
+  await runEnded('r-quit');
+  await __setBrowserConnForTest(9, null);
 });

@@ -142,3 +142,100 @@ test('a removed pairing’s restored tabs are left alone', async () => {
   assert.ok(f.tabs.has(id.tab(103)));
   assert.ok(!f.tabs.has(id.tab(100)));
 });
+
+// Chrome brings tabs back over a while, and may restart again before they're all swept.
+
+async function restartedWith(f, opts) {
+  const relay = createRelay(f.chrome, () => {}, opts);
+  relay.listen();
+  await relay.ready;
+  return relay;
+}
+
+test('a tab restored after the first sweep is still closed by a later one', async () => {
+  const { f } = await lastSession();
+  const id = f.restartBrowser();
+  const late = f.tabs.get(id.tab(101));
+  f.tabs.delete(late.id); // not back yet
+  const { relay } = await restarted(f);
+  assert.deepEqual(await relay.sweepRestored(A), { closed: 1, ungrouped: 1 });
+  f.tabs.set(late.id, late); // Chrome brings it back now
+  assert.deepEqual(await relay.sweepRestored(A), { closed: 1, ungrouped: 0 });
+  assert.ok(!f.tabs.has(late.id));
+});
+
+test('a second restart before the sweep keeps last session’s record', async () => {
+  const { f } = await lastSession();
+  f.restartBrowser();
+  await restarted(f); // started, then quit before any sweep
+  const id = f.restartBrowser();
+  const { relay } = await restarted(f);
+  const { eaaAgentTabs } = await f.chrome.storage.local.get('eaaAgentTabs');
+  assert.equal(eaaAgentTabs.agencies[A].length, 3);
+  assert.deepEqual(await relay.sweepRestored(A), { closed: 2, ungrouped: 1 });
+  assert.ok(!f.tabs.has(id.tab(100)) && !f.tabs.has(id.tab(101)));
+});
+
+test('once the restore has settled, what was never found is dropped', async () => {
+  const { f } = await lastSession();
+  f.restartBrowser();
+  for (const t of [...f.tabs.values()]) if (t.groupId !== -1) f.tabs.delete(t.id); // nothing came back
+  const relay = await restartedWith(f, { settleMs: 0 });
+  await relay.sweepRestored();
+  await relay.flushRecord();
+  assert.deepEqual((await f.chrome.storage.local.get('eaaAgentTabs')).eaaAgentTabs.agencies, {});
+});
+
+// An agents' profile: a grouped tab nothing knows is an agent tab left behind.
+
+async function leftBehind(agentsProfile) {
+  const s = await setup(createRelay, { orphanConfirmMs: 1 });
+  const { f, call, relay } = s;
+  if (agentsProfile) await relay.setAgentsProfile(true);
+  await call(A, 'Target.createTarget', { url: 'https://example.com/live', eaaGroup: research }); // 100: in use
+  const liveGroup = f.tabs.get(100).groupId;
+  const stale = f.personGroup('Lead Finder', 'cyan');
+  const dead = f.personTab('about:blank', stale);
+  const deadToo = f.personTab('https://example.com/old', stale);
+  const keptGroup = f.personGroup('Waiting on you', 'pink');
+  const kept = f.personTab('https://example.com/sign-in', keptGroup);
+  const inLive = f.personTab('https://example.com/other', liveGroup); // a group an agent is using
+  const loose = f.personTab('https://example.com/loose'); // no group
+  return { ...s, ids: { dead, deadToo, kept, inLive, loose } };
+}
+
+test('agents’ profile: left-behind agent tabs close, a kept page stays as a normal tab', async () => {
+  const { f, relay, ids } = await leftBehind(true);
+  assert.deepEqual(await relay.sweepOrphans(), { closed: 2, ungrouped: 1 });
+  assert.ok(!f.tabs.has(ids.dead) && !f.tabs.has(ids.deadToo));
+  assert.equal(f.tabs.get(ids.kept).groupId, -1);
+  assert.ok(f.tabs.has(100) && f.tabs.has(ids.inLive) && f.tabs.has(ids.loose));
+  assert.equal(relay.agentTabCount(A), 1);
+});
+
+test('the person’s own browser: grouped tabs nothing knows are theirs, left alone', async () => {
+  const { f, relay, ids } = await leftBehind(false);
+  assert.deepEqual(await relay.sweepOrphans(), { closed: 0, ungrouped: 0 });
+  for (const t of Object.values(ids)) assert.ok(f.tabs.has(t));
+  assert.notEqual(f.tabs.get(ids.kept).groupId, -1);
+});
+
+test('agents’ profile: a tab that becomes an agent tab before the second look stays', async () => {
+  const { f, relay, ids } = await leftBehind(true);
+  const sweep = relay.sweepOrphans();
+  f.tabs.get(ids.deadToo).openerTabId = 100; // a popup of a live agent tab, being adopted
+  const r = await sweep;
+  assert.equal(r.closed, 1);
+  assert.ok(f.tabs.has(ids.deadToo));
+});
+
+test('the agents’ profile mark outlives a browser restart', async () => {
+  const { f, relay } = await setup(createRelay);
+  await relay.setAgentsProfile(true);
+  f.restartBrowser();
+  const after = await restartedWith(f, { orphanConfirmMs: 1 });
+  const g = f.personGroup('Site Builder', 'blue');
+  const t = f.personTab('about:blank', g);
+  assert.deepEqual(await after.tidy(), { closed: 1, ungrouped: 0 });
+  assert.ok(!f.tabs.has(t));
+});

@@ -487,7 +487,9 @@ function accept(ws: WebSocket) {
       b.lastSeen = Date.now();
       void persist().catch(() => {});
       if (n == null) goOnline(b);
-      ws.send(JSON.stringify({ type: 'hello-ok', browser: b.n, name: b.name, protocol: PROTOCOL }));
+      // managed: an agents' profile the app opened, so the extension may close agent tabs
+      // left behind in it (relay.js, sweepOrphans). Never said of a person's own browser.
+      ws.send(JSON.stringify({ type: 'hello-ok', browser: b.n, name: b.name, protocol: PROTOCOL, ...(b.managed ? { managed: true } : {}) }));
       return;
     }
     if (msg.type === 'pair') {

@@ -25,6 +25,13 @@ const RECORD_KEY = 'eaaAgentTabs';
 const RECORD_MS = 1_000; // written this long after the last change
 const RECORD_MAX = 300; // tabs per agency
 const WAITING_KEY = 'waiting'; // the "Waiting on you" group: kept pages, the person's
+const WAITING_TITLE = 'Waiting on you'; // that group's title, as the server names it (browser.ts WAITING)
+// After a restart Chrome may still be bringing tabs back for a while: the record of last
+// session's agent tabs is kept (and swept again) this long, then dropped.
+const SETTLE_MS = 2 * 60_000;
+// An agents' profile: a tab in a group nothing knows is checked twice, this far apart,
+// before it's closed (a popup Chrome put in its opener's group is adopted meanwhile).
+const ORPHAN_CONFIRM_MS = 3_000;
 
 // Inside a tab's session, the Target domain could reach other targets (the person's tabs
 // included). Only these act on the tab itself or its own frames.
@@ -85,6 +92,11 @@ export function createRelay(chromeApi, send, opts = {}) {
   const c = chromeApi;
   const doFetch = opts.fetch || ((...a) => fetch(...a));
   const onChange = opts.onChange || (() => {});
+  const settleMs = opts.settleMs ?? SETTLE_MS;
+  const orphanConfirmMs = opts.orphanConfirmMs ?? ORPHAN_CONFIRM_MS;
+  // After a browser restart, sweeps this long after it starts (Chrome restores tabs over
+  // a while; the first sweeps can come before it's done). background.js sets them.
+  const resweepMs = Array.isArray(opts.resweepMs) ? opts.resweepMs : [];
 
   // Kept in chrome.storage.session: survives the worker being stopped, not the browser
   // restarting (after which there are no agent tabs, as the contract says).
@@ -102,6 +114,11 @@ export function createRelay(chromeApi, send, opts = {}) {
   // The agent tabs recorded before this browser session (a restart: Chrome may restore
   // them, with new ids): agency -> [{url, title, color, waiting}]. Swept by sweepRestored.
   let previous = {};
+  let sessionStart = 0; // when this browser session began (the record of the last one dropped SETTLE_MS on)
+  // This browser is an agents' profile the app opened (the agency says so on hello-ok):
+  // nothing in it is the person's but kept pages, so a grouped tab nothing knows is an
+  // agent tab left behind, and is closed.
+  let agentsProfile = false;
   let paused = false;
   const closing = new Set(); // tabs closed for a Target.closeTarget, so that close isn't the person's
   const hints = []; // {url, tabId, at}: Page.downloadWillBegin seen in an agent tab
@@ -112,21 +129,27 @@ export function createRelay(chromeApi, send, opts = {}) {
 
   const ready = (async () => {
     try {
-      const [{ eaaRelay, eaaSession, eaaPrevious }, { paused: p, [RECORD_KEY]: rec }] = await Promise.all([
-        c.storage.session.get(['eaaRelay', 'eaaSession', 'eaaPrevious']),
-        c.storage.local.get(['paused', RECORD_KEY]),
+      const [{ eaaRelay, eaaSession, eaaPrevious, eaaSessionStart }, { paused: p, [RECORD_KEY]: rec, eaaAgentsProfile }] = await Promise.all([
+        c.storage.session.get(['eaaRelay', 'eaaSession', 'eaaPrevious', 'eaaSessionStart']),
+        c.storage.local.get(['paused', RECORD_KEY, 'eaaAgentsProfile']),
       ]);
       if (eaaRelay) Object.assign(state, eaaRelay);
       state.groupInfo ||= {};
       paused = !!p;
-      if (eaaSession) previous = eaaPrevious || {};
-      else {
+      agentsProfile = eaaAgentsProfile === true;
+      if (eaaSession) {
+        previous = eaaPrevious || {};
+        sessionStart = Number(eaaSessionStart) || 0;
+      } else {
         // A new browser session (a restart, or the extension reloaded): what was recorded
-        // is what Chrome may bring back. Held for this session until swept; the record
-        // itself starts again from this session's agent tabs.
+        // is what Chrome may bring back. Held until swept or settled - and kept in the
+        // record meanwhile, so a second restart before then doesn't lose it.
         previous = rec?.v === 1 && rec.agencies && typeof rec.agencies === 'object' ? rec.agencies : {};
-        await c.storage.session.set({ eaaSession: true, eaaPrevious: previous });
+        sessionStart = Date.now();
+        await c.storage.session.set({ eaaSession: true, eaaPrevious: previous, eaaSessionStart: sessionStart });
         await c.storage.local.set({ [RECORD_KEY]: recordOf() });
+        // Chrome may still be restoring tabs: swept again a few times as it goes on.
+        for (const ms of resweepMs) setTimeout(() => void tidy().catch(e => console.error('[eaa] tidying after a restart', e?.message)), ms)?.unref?.();
       }
     } catch (e) {
       console.error('[eaa] could not read the relay state, starting empty', e?.message);
@@ -172,6 +195,12 @@ export function createRelay(chromeApi, send, opts = {}) {
       const list = (agencies[rec.agency] ||= []);
       if (list.length < RECORD_MAX) list.push({ url: String(rec.url).slice(0, 2000), title: g.title, color: g.color || '', waiting: rec.groupKey === WAITING_KEY });
     }
+    // Last session's agent tabs not swept yet: still to find if the browser restarts again.
+    for (const [agency, list] of Object.entries(previous)) {
+      if (!Array.isArray(list)) continue;
+      const out = (agencies[agency] ||= []);
+      for (const r of list) if (out.length < RECORD_MAX) out.push(r);
+    }
     return { v: 1, agencies };
   }
 
@@ -196,9 +225,9 @@ export function createRelay(chromeApi, send, opts = {}) {
   // An agent's are closed (the server has let them go: nothing knows them now). A kept
   // page ("Waiting on you") is the person's: it stays, out of the group, as a normal tab.
   // Nothing else is touched: not a tab of the person's, not one an agency has now.
-  // agency: just that one's, on its first connection (and its record is done with);
-  // none: every agency's, when the browser starts (kept for those first connections,
-  // since Chrome may still be restoring tabs).
+  // agency: just that one's, on each of its connections; none: every agency's, when the
+  // browser starts and a few times after. Each recorded tab is swept once; what's left
+  // waits for later sweeps (Chrome may still be restoring tabs) until SETTLE_MS is up.
   async function sweepRestored(agency) {
     await ready;
     const wanted = (agency != null ? [agency] : Object.keys(previous)).filter(a => Array.isArray(previous[a]) && previous[a].length);
@@ -215,8 +244,13 @@ export function createRelay(chromeApi, send, opts = {}) {
         const url = tab.url || tab.pendingUrl || '';
         let hit = null;
         for (const a of wanted) {
-          hit = previous[a].find(r => r.url === url && r.title === (g.title || '') && (r.color || '') === (g.color || ''));
-          if (hit) break;
+          const list = previous[a] || [];
+          const i = list.findIndex(r => r.url === url && r.title === (g.title || '') && (r.color || '') === (g.color || ''));
+          if (i < 0) continue;
+          // One entry, one tab: two restored tabs at one address need two entries.
+          hit = list.splice(i, 1)[0];
+          if (!list.length) delete previous[a];
+          break;
         }
         if (!hit) continue;
         try {
@@ -233,11 +267,67 @@ export function createRelay(chromeApi, send, opts = {}) {
       }
       if (closed || ungrouped) console.log('[eaa] after a restart: closed', closed, 'agent tabs; left', ungrouped, 'kept pages as normal tabs');
     }
-    if (agency != null && previous[agency]) {
-      delete previous[agency];
-      await c.storage.session.set({ eaaPrevious: previous }).catch(e => console.warn('[eaa] could not save the restore list', e?.message));
-    }
+    // Not dropped on the first sweep: Chrome may not have brought every tab back yet.
+    // Once the restore has long settled, what's left isn't coming back.
+    if (Object.keys(previous).length && Date.now() - sessionStart >= settleMs) previous = {};
+    await c.storage.session.set({ eaaPrevious: previous }).catch(e => console.warn('[eaa] could not save the restore list', e?.message));
+    scheduleRecord();
     return { closed, ungrouped };
+  }
+
+  // An agents' profile: tabs in a group that no agent tab of this session is in and that
+  // nothing here knows. Left from an earlier session (a restart this extension didn't see
+  // through, a record that missed them) or let go of: nothing would ever close them. A
+  // "Waiting on you" one stays, out of its group, as a normal tab; the rest are closed.
+  // Never in the person's own browser, and never a tab of a group an agent is using.
+  async function sweepOrphans() {
+    await ready;
+    if (!agentsProfile || paused) return { closed: 0, ungrouped: 0 };
+    const find = async () => {
+      const all = await c.tabs.query({}).catch(() => []);
+      const live = new Set(all.filter(t => state.tabs[t.id] && t.groupId != null && t.groupId !== -1).map(t => t.groupId));
+      return all.filter(t => t.groupId != null && t.groupId !== -1 && !state.tabs[t.id] && !live.has(t.groupId) && !(t.openerTabId != null && state.tabs[t.openerTabId]));
+    };
+    const first = await find();
+    if (!first.length) return { closed: 0, ungrouped: 0 };
+    await new Promise(r => setTimeout(r, orphanConfirmMs));
+    const still = new Map((await find()).map(t => [t.id, t]));
+    let closed = 0;
+    let ungrouped = 0;
+    for (const t of first) {
+      const now = still.get(t.id);
+      if (!now) continue;
+      const g = await c.tabGroups.get(now.groupId).catch(() => null);
+      if (!g) continue;
+      try {
+        if ((g.title || '') === WAITING_TITLE) {
+          await c.tabs.ungroup(now.id);
+          ungrouped++;
+        } else {
+          await c.tabs.remove(now.id);
+          closed++;
+        }
+      } catch (e) {
+        console.warn('[eaa] could not tidy a left-behind agent tab', now.id, e?.message);
+      }
+    }
+    if (closed || ungrouped) console.log('[eaa] agents\' profile: closed', closed, 'left-behind agent tabs; left', ungrouped, 'kept pages as normal tabs');
+    return { closed, ungrouped };
+  }
+
+  // Both tidy-ups: restored agent tabs (agency: just that one's, on its connection), then
+  // in an agents' profile any agent tab left behind.
+  async function tidy(agency) {
+    const restored = await sweepRestored(agency);
+    const orphans = await sweepOrphans();
+    return { closed: restored.closed + orphans.closed, ungrouped: restored.ungrouped + orphans.ungrouped };
+  }
+
+  async function setAgentsProfile(value) {
+    await ready;
+    if (agentsProfile === !!value) return;
+    agentsProfile = !!value;
+    await c.storage.local.set({ eaaAgentsProfile: agentsProfile }).catch(e => console.warn('[eaa] could not save the profile kind', e?.message));
   }
 
   function emit(agency, method, params, sessionId) {
@@ -923,7 +1013,7 @@ export function createRelay(chromeApi, send, opts = {}) {
     on(c.webNavigation.onCreatedNavigationTarget, onCreatedNavigationTarget);
     on(c.downloads.onCreated, onDownloadCreated);
     // The browser started: it may have brought back agent tabs from last time.
-    if (c.runtime.onStartup) on(c.runtime.onStartup, () => sweepRestored());
+    if (c.runtime.onStartup) on(c.runtime.onStartup, () => tidy());
   }
 
   return {
@@ -936,6 +1026,9 @@ export function createRelay(chromeApi, send, opts = {}) {
     closeAgencyTabs,
     agentTabCount,
     sweepRestored,
+    sweepOrphans,
+    tidy,
+    setAgentsProfile,
     saved: () => saving,
     // The record written now, not after its pause (tests).
     flushRecord: writeRecord,

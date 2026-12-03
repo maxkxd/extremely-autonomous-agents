@@ -601,6 +601,32 @@ export async function browserCensus() {
   return { browsers: out };
 }
 // Agent tabs no run is using, closed now in every online browser.
+// The app is quitting or updating (apps/electron/main.cjs): every agent tab closes
+// now, runs' included, so none is left in a browser with nothing to close it. Pages
+// kept for the person ("Waiting on you"), ones an agent kept open, and their popups
+// stay: the agency finds them again when it's back.
+export async function closeAgentTabs() {
+  let pages = 0;
+  for (const [n, sh] of [...shared]) {
+    try {
+      const keep = new Set([
+        ...[...kept.values()].filter(k => k.browser === n).flatMap(k => [k.targetId, ...k.openers.filter(o => !o.isClosed()).map(o => o.targetId)]),
+        ...[...keptOpen.values()].filter(k => k.browser === n).map(k => k.targetId),
+        ...(fromBefore ?? []).filter(k => k.browser === n).map(k => k.targetId),
+      ]);
+      const { targetInfos } = await sh.cdp.send<{ targetInfos: { targetId: string; type: string }[] }>('Target.getTargets');
+      for (const t of targetInfos) {
+        if (t.type !== 'page' || keep.has(t.targetId)) continue;
+        await sh.cdp.send('Target.closeTarget', { targetId: t.targetId }).then(() => pages++, () => {});
+      }
+    } catch (e) {
+      console.error(`[browser] Browser ${n}: closing agent tabs before quitting failed:`, (e as Error).message);
+    }
+  }
+  if (pages) console.log(`[browser] Closed ${pages} agent tab(s) before the app quits.`);
+  return { pages };
+}
+
 export async function cleanUpBrowsers() {
   let pages = 0;
   for (const [n, sh] of [...shared]) pages += await closeStrayPages(n, sh).catch(() => 0);

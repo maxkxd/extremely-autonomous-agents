@@ -227,6 +227,8 @@ const NEEDS: Record<string, Level> = {
   // The agents' browser, live: what's on its pages (signed-in accounts), and taking one over.
   'GET /api/browser/live': 'admin',
   'GET /api/browser/live/frame': 'admin',
+  // The desktop app, about to quit or update: closes every agent tab (browser.ts, closeAgentTabs).
+  'POST /api/browser/close-agent-tabs': 'local',
 };
 
 export function authorize(actor: Actor, method: string, path: string) {

@@ -25,7 +25,7 @@ import { answerRemoteMcp, remoteMcpUrl, takeRemoteMcp } from './remote-mcp.js';
 import type { Rpc } from './mcp.js';
 import { pluginsAllowed } from '../integrations/plugins.js';
 import { decideApproval, pendingApprovals, recentlyWithdrawn, runApprovedNow, scheduledApprovals } from './approvals.js';
-import { accountAskAnswered, agentTabCount, doneWithKeptPage, hasKeptPage, keptCaptcha, onPersonDone, profileRequestClosed, releaseKeptFor, showKeptPage } from './browser.js';
+import { accountAskAnswered, agentTabCount, closeAgentTabs, doneWithKeptPage, hasKeptPage, keptCaptcha, onPersonDone, profileRequestClosed, releaseKeptFor, showKeptPage } from './browser.js';
 import { isAccountAsk } from './accounts.js';
 import { listBrowsers, openConnectPage, pairCode, removeBrowser, renameBrowser, storeLinks } from './browser-link.js';
 import { createProfile, openProfile, profilesAvailable } from './agent-profiles.js';
@@ -853,6 +853,8 @@ export const runnerRoutes: Record<string, Route> = {
     const b = await body<{ tab: string; action: string }>();
     return control(String(b.tab), b.action);
   },
+  // The app is quitting or updating: agent tabs close first (browser.ts, closeAgentTabs).
+  'POST /api/browser/close-agent-tabs': async () => closeAgentTabs(),
   'POST /api/browser/live/open': async (_req, _q, body) => {
     const b = await body<{ profile?: number; url?: string }>();
     return openForPerson(b.profile, b.url);
