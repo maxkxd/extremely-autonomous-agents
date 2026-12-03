@@ -11,8 +11,8 @@ import { ASSISTANT_APPS, useConnectAssistant, type AssistantResult } from './ass
 //   1. The one step nothing works without - an AI model (a plan you already pay
 //      for, or an API key). Next once one's connected and has really answered a
 //      test request (connected isn't working: a plan's program missing, a key with
-//      no credit); Skip goes straight to the dashboard (agents then say what's
-//      missing) - with no working AI yet, after saying what that means.
+//      no credit); Skip goes on to step 2 (agents later say what's missing) -
+//      with no working AI yet, after saying what that means.
 //   2. Connect your AI assistant (assistants.tsx): your agencies in Claude, Cursor
 //      or VS Code, which is how most people use them. Done once one's connected;
 //      Skip if not now (it's in Settings > Connectors too); Back to the models.
@@ -37,8 +37,9 @@ const remember = () => {
 // Whether your own agency opens on this screen. The window's flag alone wasn't
 // enough: a window that lost its storage showed it again over an agency whose
 // agents were already working. So the agency says too (GET /api/settings/onboarded:
-// Next or Skip pressed, or it has agents of its own or has run anything), and a
-// window that has the flag tells an agency that doesn't know yet (an older install).
+// the last step's Done or Skip pressed, or it has agents of its own or has run
+// anything), and a window that has the flag tells an agency that doesn't know yet
+// (an older install).
 // The agency not answering: shown, as before (nothing works without it anyway).
 export async function needsOnboarding(): Promise<boolean> {
   if (onboarded()) {
@@ -232,14 +233,15 @@ function Steps({ step }: { step: Step }) {
 
 // The motion (styles.css, .onboarding): arriving, the logo flies in from the left
 // and the rest fades up after it; a connected AI's badge says Connecting, grey and
-// pulsing, until its test answers (no celebration when it does: Max, 2026-11-13);
-// between the steps the page slides out and the next one in, the logo hopping
-// the way it's going; Done (or Skip) on the last step launches the logo off to
-// the right and the dashboard opens behind it (App.tsx). Reduced motion: none of it.
+// pulsing, until its test answers (no celebration when it does); between the
+// steps the page flies out (left going forward, right going back) and the next
+// one in from the other side, the logo and title staying still; Done (or Skip) on
+// the last step launches the logo off to the right and the dashboard opens behind
+// it (App.tsx). Reduced motion: none of it.
 const LAUNCH_MS = 650;
 const ARRIVE_MS = 1400;
-const TURN_OUT_MS = 260;
-const TURN_IN_MS = 560;
+const TURN_OUT_MS = 300;
+const TURN_IN_MS = 600;
 type Step = 'models' | 'assistant';
 type Turn = { dir: 'forward' | 'back'; phase: 'out' | 'in' };
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -365,7 +367,15 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           </button>
         </footer>
       )}
-      {skipping && <SkipDialog onCancel={() => setSkipping(false)} onSkip={done} />}
+      {skipping && (
+        <SkipDialog
+          onCancel={() => setSkipping(false)}
+          onSkip={() => {
+            setSkipping(false);
+            go('assistant');
+          }}
+        />
+      )}
     </div>
   );
 }
