@@ -35,7 +35,7 @@ async function stopBrowser(dir: string, proc: ChildProcess) {
 
 const EXT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../person-chrome');
 const EXT_VERSION = JSON.parse(readFileSync(join(EXT, 'manifest.json'), 'utf8')).version as string;
-const CONNECT_MS = 30_000; // a first start of a browser (and its extension) can be slow on Windows
+const CONNECT_MS = 60_000; // a first start of a browser (and its extension) can be slow on Windows: over 30 s on CI
 
 function newestIn(dir: string, prefix: string, rel: string[]): string[] {
   if (!existsSync(dir)) return [];
@@ -247,6 +247,11 @@ test('an agent tab: open, look, fill, click, read, screenshot', async t => {
   if (!b) return t.skip(skipReason());
   page = await CdpPage.open(b!.conn, bounds, 'about:blank', { eaaGroup: group });
   assert.match(page.targetId, /^t:\d+$/);
+  // In front, as a tab the person is watching: headless draws only the tab in front. A
+  // tab behind it says it's visible but often makes no new frame, so a screenshot there
+  // waited for one that never came, and a click could go nowhere (seen on Windows CI,
+  // Edge headless). The app never runs a browser headless.
+  await page.bringToFront();
   await page.goto(`http://127.0.0.1:${port}/site`);
   assert.equal(await page.title(), 'Order form');
   const snap = await view.snapshot(page);
@@ -307,9 +312,10 @@ test('a link to a new tab: an agent tab with openerId, in the same group, adopta
 
   const g1 = await b!.conn.send<{ groupId: number; title?: string; collapsed?: boolean }>('EAA.tabGroup', { targetId: page.targetId });
   const g2 = await b!.conn.send<{ groupId: number; active?: boolean }>('EAA.tabGroup', { targetId: ids[0] });
-  // The link opened the tab in front, in the person's window: the front went back to
-  // the person's tab (the connect page here), and the agent's group stayed collapsed.
-  await until(async () => !(await b!.conn.send<{ active: boolean }>('EAA.tabGroup', { targetId: ids[0] })).active, 3000, 'the front back with the person');
+  // The link opened the tab in front. The agent tab was in front (the person watching
+  // it, above), so the new tab stays there for them to see. A link from an agent tab
+  // behind the person's gives the front back to the person: relay.test.js (person-chrome).
+  assert.equal(g2.active, true, 'the popup in front');
   if (g1.groupId === -1) {
     // This browser has no tab groups (headless may not): no group, and everything still works.
     console.log('[e2e] no tab groups in this browser: agent tabs work ungrouped');
@@ -317,7 +323,7 @@ test('a link to a new tab: an agent tab with openerId, in the same group, adopta
   } else {
     assert.equal(g1.title, 'Test Agent');
     const now = await b!.conn.send<{ collapsed: boolean }>('EAA.tabGroup', { targetId: page.targetId });
-    assert.equal(now.collapsed, true, 'still collapsed');
+    assert.equal(now.collapsed, false, 'the group the person opened stays open');
     assert.equal(g2.groupId, g1.groupId, 'the popup joined its opener group');
   }
   await popup.close();
