@@ -453,7 +453,10 @@ async function browserPids(dir: string, child?: ChildProcess): Promise<number[]>
 
 async function closeBrowserIn(dir: string, child?: ChildProcess, force = false): Promise<boolean> {
   const pids = await browserPids(dir, child);
-  if (!pids.length) return false;
+  // Nothing on the folder: closed already if nothing holds it (a browser quits by itself
+  // once its last tab closes - the connect page closes itself once paired), so that's
+  // done, not a failure. A browser still holding it that no process list shows: not closed.
+  if (!pids.length) return !(await profileRunning(dir));
   const signal = async (force: boolean) => {
     for (const pid of pids)
       if (process.platform === 'win32') await runQuiet('taskkill', ['/PID', String(pid), ...(force ? ['/T', '/F'] : [])]);

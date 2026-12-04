@@ -117,7 +117,9 @@ test("the server opens a new agents' profile itself: it pairs into its number an
 test('closed, then opened again: already paired, it comes back by itself', { timeout: 90_000 }, async t => {
   if (!found || !n) return t.skip('no Edge or Chromium on this machine');
   // Closed as the app closes one (Edge starts itself again at launch, so the process it
-  // was started as is long gone): whatever runs on its folder.
+  // was started as is long gone): whatever runs on its folder. With no tab left (the
+  // connect page closed itself once paired, the page above was closed) the browser may
+  // have quit already: closed too.
   assert.ok(await _testing.close(join(PROFILES_DIR, managedProfile(n)!.dir), true), 'closed'); // headless: no window to ask
   await until(() => !browserConn(n), 15_000, 'offline');
   // Its folder's lock goes with the browser (Windows deletes it on close); a moment for that.
