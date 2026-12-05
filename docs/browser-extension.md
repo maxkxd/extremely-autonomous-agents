@@ -170,10 +170,11 @@ Routes:
 
 ## The agents' tools (browser.ts)
 
-- `signed_in_browser.*` drives browser `n`: the tool argument `browser`, defaulting to the browser where the agent last worked, else the lowest-numbered online one, else an agents' profile the app can open (an offline one counts: it opens by itself). With no browser at all, where the app can make profiles, the first agents' profile is made.
+- `signed_in_browser.*` drives browser `n`: the tool argument `browser`, defaulting to the browser where the agent last worked while it's online, else the lowest-numbered online one, else an agents' profile the app can open (an offline one counts: it opens by itself). With no browser at all, where the app can make profiles, the first agents' profile is made.
+- **Runs share browsers.** Each run works in its own tab group, and each agents' profile that opens is a whole extra browser. A closed agents' profile that a run names opens at once for an account in it (on that site, or for a sign-up or password step), or while fewer than 2 agents' profiles are open. Otherwise the run is told it's closed, which browsers are open, and that a slow page is no reason to switch; if the run names it again, it opens. It's a nudge, never a lock. Without it, runs on a computer short of memory switched browsers on every timeout and opened all of them.
 - The old `profile` argument is still accepted as an alias.
 - The throwaway `browser.*` tools are gone. Reading a page without signing in uses the same browser.
-- **An offline agents' profile:** the tool opens it and goes on once it's online ("Agent profiles").
+- **An offline agents' profile:** the tool opens it and goes on once it's online ("Agent profiles"), as above.
 - **No browser online and none the app can open** (no agents' profile, or no Edge or Chromium here): the tool answers plainly, with why profiles can't open, and files one request, "Connect a browser" (not again while it's open).
 - **`show_person`:** the tab is detached, moved to a "Waiting on you" group (not collapsed) and released from the run. The request's button calls `POST /api/browser/show`, which activates it. When the person closes it, the request is answered and the agent hears.
 - **`show_person` with `google: true`:** opens `https://accounts.google.com/` as a released, never-attached tab in that browser and focuses it. Done when the person closes it.

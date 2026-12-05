@@ -431,6 +431,60 @@ test("an offline agents' profile opens by itself, and the tool goes on once it's
   await __setBrowserConnForTest(21, null);
 });
 
+test("runs share the agents' browsers that are open: a closed one named opens only for an account in it, or while few are open", async () => {
+  for (const n of [41, 42, 43]) await agentsProfile(n);
+  profilesTesting.setBrowser({ exe: 'C:/fake/msedge.exe', kind: 'edge' });
+  profilesTesting.setSpawn(fakeSpawn);
+  profilesTesting.setWaits(2000, 500);
+  started = n => void __setBrowserConnForTest(n, new FakeBrowser(), `Agents' profile ${n}`);
+  const b41 = new FakeBrowser();
+  const b42 = new FakeBrowser();
+  await __setBrowserConnForTest(41, b41, "Agents' profile 41");
+  await __setBrowserConnForTest(42, b42, "Agents' profile 42");
+  starts.length = 0;
+  // Two agents' browsers open already: a page that timed out is no reason to start a third.
+  const c = ctx('r-share-1', agent('zz-ext-s1', 'Lead Finder'));
+  await assert.rejects(
+    call('open', { url: 'https://example.com/', browser: 43 }, c),
+    (e: Error) => /Browser 43 is closed/.test(e.message) && /41 \(Agents' profile 41\), 42 \(Agents' profile 42\)/.test(e.message) && /not a reason to change browsers/.test(e.message),
+  );
+  assert.equal(starts.length, 0, 'nothing started');
+  // Never a lock: named again in the same run, it opens (a site a person signed in to there by hand).
+  const insist = ctx('r-share-0', agent('zz-ext-s3', 'Directory Searcher'));
+  await assert.rejects(call('open', { url: 'https://example.com/', browser: 43 }, insist), /name it again and it opens/);
+  await call('open', { url: 'https://example.com/', browser: 43 }, insist);
+  assert.equal(starts.length, 1, 'opened when asked again');
+  await runEnded('r-share-0');
+  await __setBrowserConnForTest(43, null);
+  starts.length = 0;
+  // Named open, or left out: an open one, and nothing starts.
+  await call('open', { url: 'https://example.com/', browser: 41 }, c);
+  assert.equal(b41.of('Target.createTarget').length, 1);
+  await call('open', { url: 'https://example.com/two' }, c);
+  assert.equal(starts.length, 0);
+  // An account on that site lives in 43: it opens for it.
+  const { savePassword } = await import('./passwords.js');
+  await savePassword({ site: 'northside-bikes.test', username: 'sam@northside-bikes.test', password: 'p', profile: 43, agentId: 'zz-ext-s1' });
+  await call('open', { url: 'https://northside-bikes.test/login', browser: 43 }, ctx('r-share-2', agent('zz-ext-s1', 'Lead Finder')));
+  assert.equal(starts.length, 1, '43 opened for the account in it');
+  await runEnded('r-share-1');
+  await runEnded('r-share-2');
+  await __setBrowserConnForTest(43, null);
+  // An agent whose last browser closed carries on in one that's open, not by starting it again.
+  const c3 = ctx('r-share-3', agent('zz-ext-s1', 'Lead Finder'));
+  starts.length = 0;
+  await call('open', { url: 'https://example.com/again' }, c3);
+  assert.equal(starts.length, 0, 'the closed one was not started');
+  await runEnded('r-share-3');
+  // With only one agents' browser open, a named closed one opens.
+  await __setBrowserConnForTest(42, null);
+  await call('open', { url: 'https://example.com/', browser: 43 }, ctx('r-share-4', agent('zz-ext-s2', 'Researcher')));
+  assert.equal(starts.length, 1);
+  await runEnded('r-share-4');
+  for (const n of [41, 43]) await __setBrowserConnForTest(n, null);
+  exec("DELETE FROM passwords WHERE site = 'northside-bikes.test'");
+});
+
 test("one that won't come online: a plain answer and one request; not started again for a while", async () => {
   // The person's own browsers from the tests above are closed now: nothing else is online.
   await __setBrowserConnForTest(1, null, 'Chrome - Work');
