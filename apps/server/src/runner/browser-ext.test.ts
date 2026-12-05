@@ -936,3 +936,23 @@ test("the app quitting: every agent tab closes, a running run's too; a kept page
   await runEnded('r-quit');
   await __setBrowserConnForTest(9, null);
 });
+
+test("a new account goes in an agents' browser that's already open with room, not a closed or new one (told once, never a lock)", async () => {
+  for (const n of [44, 45]) await agentsProfile(n);
+  const b44 = new FakeBrowser();
+  await __setBrowserConnForTest(44, b44, "Agents' profile 44");
+  const c = ctx('r-signup-share', agent('zz-acc-share', 'Growth'));
+  await call('accounts', { need: [{ site: 'social-share.test', purpose: 'Northside Bikes page' }, { site: 'social-share.test', purpose: 'Second page' }] }, c);
+  const [first, second] = all<{ id: string }>("SELECT id FROM accounts WHERE site = 'social-share.test' ORDER BY created_at, id").map(r => r.id);
+  // A closed one named, or a new profile asked for: told the open one has room.
+  await assert.rejects(call('start_sign_up', { account_id: first, username: 'northside@bikes.test', browser: 45 }, c), (e: Error) => /Browser 45 is closed/.test(e.message) && /browser 44/.test(e.message));
+  await assert.rejects(call('start_sign_up', { account_id: first, username: 'northside@bikes.test', new_profile: true }, c), (e: Error) => /new agents' profile would start a whole extra browser/.test(e.message) && /browser 44/.test(e.message));
+  // Left out: the open one.
+  await call('start_sign_up', { account_id: first, username: 'northside@bikes.test' }, c);
+  assert.equal(accountRow(first)!.browser, 44);
+  // Named again after being told: it goes where it was asked.
+  await call('start_sign_up', { account_id: second, username: 'second@bikes.test', browser: 45 }, c);
+  assert.equal(accountRow(second)!.browser, 45);
+  await runEnded('r-signup-share');
+  await __setBrowserConnForTest(44, null);
+});

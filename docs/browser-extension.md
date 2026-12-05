@@ -5,7 +5,7 @@ Agents browse in Chrome or Edge, through the EXTREMELY extension (`apps/person-c
 - **Connecting:** the person installs the extension, then pairs it with an agency in **Connectors > Browser**. Agents' profiles pair themselves.
 - **Which profile:** any profile works, their everyday one or one made for agents. Each paired browser profile is one **browser**, numbered 1, 2, 3… in the agency where it was paired.
 - **Tab groups:** agents work in tabs the extension opens in a **collapsed tab group per run**, titled with the agent's name.
-- **Closing:** the tabs close when the run ends, unless the agent keeps one open or one is kept for a person's request. An agents' profile with nothing to do for 30 minutes (no run, no agent tab, nothing kept, no tab in a person's hands) is closed, and opens again when an agent needs it.
+- **Closing:** the tabs close when the run ends, unless the agent keeps one open or one is kept for a person's request. An agents' profile with nothing to do for 10 minutes (no run, no agent tab, nothing kept, no tab in a person's hands) is closed, and opens again when an agent needs it.
 - **Leftovers:** the connect page the app opens in its own profile (`?close=1`) closes once paired. An agents' profile left running without its extension connecting for 30 minutes (and nothing kept in it) is closed. The extension closes the agent tabs of an agency it hasn't reached for 2 hours (its kept pages stay, as normal tabs).
 - **Two copies in one browser** (the app's and the store's, which Edge sync brings into every profile signed in to the account): the first to see the connect page takes the code; the other leaves it alone.
 - **The person's tabs:** the extension never reads, attaches to or closes them.
