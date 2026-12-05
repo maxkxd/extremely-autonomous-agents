@@ -61,6 +61,10 @@ export function makePassword(length = 20): string {
 export const accountsIn = (site: string, profile: number, except?: string | null) =>
   one<{ n: number }>('SELECT COUNT(*) AS n FROM passwords WHERE site = ? AND profile = ? AND (account_id IS NULL OR account_id IS NOT ?)', site, profile, except ?? null)?.n ?? 0;
 
+// Whether a browser holds an account - on this site, or any - working or still being made.
+export const holdsAccount = (profile: number, site?: string | null) =>
+  !!one<{ x: number }>('SELECT 1 AS x FROM passwords WHERE profile = ? AND (? IS NULL OR site = ?) LIMIT 1', profile, site ?? null, site ?? null);
+
 // The browser a new account on this site goes in: the first with room, or (isNew) one more.
 export function profileFor(site: string, profiles: number[]): { profile: number; isNew: boolean } {
   for (const p of profiles) if (accountsIn(site, p) < ACCOUNTS_PER_SITE) return { profile: p, isNew: false };

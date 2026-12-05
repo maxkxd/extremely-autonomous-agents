@@ -13,7 +13,7 @@ import { fileRequest, inWorkspace, onApprovalSettled, onRunEnd, registerTools, t
 import { readable } from './web.js';
 import { all, one, run as exec } from './db.js';
 import { setKeptPageCheck } from './kept-pages.js';
-import { ACCOUNTS_PER_SITE, accountsIn, listPasswords, noPasswordWords, passwordRow, profileFor, readPassword, siteOf } from './passwords.js';
+import { ACCOUNTS_PER_SITE, accountsIn, holdsAccount, listPasswords, noPasswordWords, passwordRow, profileFor, readPassword, siteOf } from './passwords.js';
 import { hasPassword, howToSignIn, parseSignIn, signInOf, signInWords } from './signin.js';
 import {
   accountLine,
@@ -268,11 +268,21 @@ function answerConnectRequests(n: number) {
 }
 
 // Which browser a tool call is for: the one it names (number or name), else the one
-// this agent last worked in, else the lowest-numbered online one, else an agents'
-// profile the app can open (agent-profiles.ts: offline ones count, they open by
-// themselves), else - with none at all, where the app can make one - a new one.
+// this agent last worked in while it's online, else the lowest-numbered online one, else
+// an agents' profile the app can open (agent-profiles.ts: offline ones count, they open
+// by themselves), else - with none at all, where the app can make one - a new one.
+//
+// Runs share a browser, each in its own tab group. Every agents' profile that opens is
+// a whole extra browser (about a gigabyte), so a named one that's closed opens only for
+// an account that lives in it, while fewer than OPEN_AGENT_PROFILES are open, or when
+// the run names it a second time - it is a nudge, never a lock. On 5 Dec 2026 runs that
+// hit page timeouts on a computer short of memory switched to other browsers by number,
+// each switch opened another, and eleven were open at once.
+export const OPEN_AGENT_PROFILES = 2;
+const toldOnce = new Set<string>(); // run|browser: told it's closed; named again, it opens
 const lastUsed = new Map<string, number>(); // agent id -> browser
-function whichBrowser(ctx: RunCtx, raw: unknown): number {
+type Need = { site?: string | null; account?: boolean };
+function whichBrowser(ctx: RunCtx, raw: unknown, need: Need = {}): number {
   const paired = pairedBrowsers();
   const online = paired.filter(b => connOf(b.n));
   const openable = paired.filter(b => !connOf(b.n) && b.managed && !cantOpen(b.n));
@@ -292,14 +302,31 @@ function whichBrowser(ctx: RunCtx, raw: unknown): number {
       if (!usable.length) throw none();
       throw new Error(`There's no browser ${text}. The browsers are ${listed(paired)}.`);
     }
-    if (usable.some(b => b.n === found.n)) return found.n;
+    if (connOf(found.n)) return found.n;
+    if (usable.some(b => b.n === found.n)) {
+      const openNow = online.filter(b => b.managed);
+      // Never a lock: a run that names it again after being told opens it (a sign-in a
+      // person made there by hand is in no store).
+      const asked = `${ctx.runId}|${found.n}`;
+      if (need.account || openNow.length < OPEN_AGENT_PROFILES || holdsAccount(found.n, need.site ?? null) || toldOnce.has(asked)) return found.n;
+      if (toldOnce.size > 5_000) toldOnce.clear();
+      toldOnce.add(asked);
+      const instead = online.filter(b => !passedOver.has(b.n));
+      throw new Error(
+        `Browser ${found.n} is closed, and opening it would start a whole extra browser beside the ${openNow.length} agents' browsers already open on this computer. Runs share a browser, each in its own tabs: leave browser out, or use one that's open - ${listed(instead.length ? instead : online)}. A slow or failing page is not a reason to change browsers: another one is slower still on a busy computer. If you need browser ${found.n} itself (a site signed in there), name it again and it opens.`,
+      );
+    }
     if (found.managed && failedRecently(found.n)) throw profileFailed(ctx, found.n, new Error(failedRecently(found.n)!));
     if (!usable.length) throw none();
     throw new Error(`Browser ${found.n} (${found.name}) isn't online right now${found.managed ? ` and can't be opened (${cantOpen(found.n)})` : ''}. Usable now: ${listed(usable)}. Use one of those, or do other work and come back to it.`);
   }
   // Not named: never a profile a person passed over while there's anything else.
+  // An open browser before one that would have to open (its last one may have closed).
   const preferred = usable.filter(b => !passedOver.has(b.n));
+  const openPreferred = preferred.filter(b => connOf(b.n));
   const last = lastUsed.get(ctx.agent.id);
+  if (last != null && openPreferred.some(b => b.n === last)) return last;
+  if (openPreferred.length) return openPreferred[0].n;
   if (last != null && preferred.some(b => b.n === last)) return last;
   if (preferred.length) return preferred[0].n;
   if (usable.length) return usable[0].n;
@@ -2128,7 +2155,7 @@ const SIZES: Record<string, { width: number; height: number; mobile: boolean }> 
 // The run's tabs in a browser (signed_in_browser.tabs): its session's, then the tabs this
 // agent kept open in earlier runs that no run has now. Numbered in that order.
 async function tabsTool(ctx: RunCtx, a: Record<string, unknown>): Promise<string> {
-  const n = whichBrowser(ctx, browserArg(a));
+  const n = whichBrowser(ctx, browserArg(a), { site: siteArg(a) });
   const key = sessionKey(ctx.runId, n);
   const action = String(a.action ?? 'list').toLowerCase();
   if (!['list', 'open', 'switch', 'close'].includes(action)) throw new Error('action: list, open, switch or close.');
@@ -2260,12 +2287,22 @@ async function tabsTool(ctx: RunCtx, a: Record<string, unknown>): Promise<string
 const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required });
 const BROWSER_ARG = {
   type: 'string',
-  description: 'Which browser: its number ("2") or name. Leave it out for the one you last worked in. signed_in_browser.passwords says which browser an account is in. An agents\' profile that is offline opens by itself.',
+  description:
+    'Which browser: its number ("2") or name. Leave it out: runs share the one you last worked in, each in its own tabs. Name another only for an account that lives in it (signed_in_browser.passwords says which) - a closed agents\' browser opens for that. A slow or failing page is never a reason to change browsers.',
+};
+
+// The site a call's url is on, for which browser it may open (whichBrowser).
+const siteArg = (a: Record<string, unknown>) => {
+  try {
+    return a.url ? siteOf(String(a.url)) : null;
+  } catch {
+    return null;
+  }
 };
 
 function toolsFor(prefix: string, actTier: 'T0' | 'T1', where: string): ToolDef[] {
   const withBrowser = (props: Record<string, unknown>) => ({ ...props, browser: BROWSER_ARG });
-  const current = (ctx: RunCtx, a: Record<string, unknown>) => session(ctx, whichBrowser(ctx, browserArg(a)));
+  const current = (ctx: RunCtx, a: Record<string, unknown>) => session(ctx, whichBrowser(ctx, browserArg(a), { site: siteArg(a) }));
   const open = async (ctx: RunCtx, a: Record<string, unknown>) => {
     const s = await current(ctx, a);
     await stopIfWindowClosed(s);
@@ -3127,7 +3164,7 @@ function signedInOnly(where: string, click: ToolDef['impl']): ToolDef[] {
       impl: async (a, ctx) => {
         const row = passwordRow(String(a.password_id ?? ''));
         if (row && !hasPassword(row)) throw new Error(`${noPasswordWords(row)} ${howToSignIn(signInOf(row), row.username, row.site)}`);
-        const s = await session(ctx, whichBrowser(ctx, browserArg(a) ?? row?.profile));
+        const s = await session(ctx, whichBrowser(ctx, browserArg(a) ?? row?.profile, { account: !!row }));
         await stopIfWindowClosed(s);
         const typed = await s.page.fill(Number(a.ref), await readPassword(String(a.password_id ?? '')));
         // For the account it's a sign-up for: only a password the field kept can be confirmed.
@@ -3177,7 +3214,7 @@ function signedInOnly(where: string, click: ToolDef['impl']): ToolDef[] {
         if (row.state === 'working') return `${row.id} (${row.username} at ${row.site}) is already working.`;
         if (row.state === 'cancelled') return `${row.id} was cancelled by a person. Leave it.`;
         if (row.state === 'waiting') return `${row.id}'s page is with the person: nothing to check until they've finished (signed_in_browser.wait_for_person).`;
-        const n = whichBrowser(ctx, browserArg(a) ?? row.browser);
+        const n = whichBrowser(ctx, browserArg(a) ?? row.browser, { account: true });
         const s = sessions.get(sessionKey(ctx.runId, n));
         if (!s?.cdp || s.page.isClosed())
           return `Not checked: you have no page open in ${label(n)}. Open a page of ${row.site} where the account shows signed in (its profile or settings) - or, if the person left its tab open, signed_in_browser.tabs list and switch to it - then check again.`;
