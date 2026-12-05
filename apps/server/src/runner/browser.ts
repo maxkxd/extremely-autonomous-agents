@@ -577,10 +577,10 @@ async function closeStrayPages(n: number, sh: Shared) {
 
 // An agents' profile the app opened stays open after its work (and after the app quits),
 // so every one an agent ever used piled up on the person's screen. One with nothing to
-// do for IDLE_CLOSE_MS is closed: no run using it, no agent tab, nothing kept for the
+// do for IDLE_CLOSE_MS (10 minutes: each one open costs memory) is closed: no run using it, no agent tab, nothing kept for the
 // person or by an agent (keep_open), and no tab in a person's hands. It opens again by
 // itself the next time an agent needs it. A person's own browser is never closed.
-export let IDLE_CLOSE_MS = 30 * 60_000;
+export let IDLE_CLOSE_MS = 10 * 60_000;
 export const __setIdleCloseForTest = (ms: number) => void (IDLE_CLOSE_MS = ms);
 const idleSince = new Map<number, number>();
 // When a page was last opened in it for a person (a request's sign-in button, Open a page):
@@ -3111,7 +3111,21 @@ function signedInOnly(where: string, click: ToolDef['impl']): ToolDef[] {
         const browsers = pairedBrowsers();
         const paired = browsers.map(b => b.n);
         let n: number;
+        // Agents' browsers already open with room for this site: a new account goes in one
+        // of those before it starts another whole browser (each one open costs memory).
+        // Told once, never a lock: asked again, the run gets what it named.
+        const openWithRoom = browsers.filter(b => b.managed && connOf(b.n) && accountsIn(row.site, b.n, row.id) < ACCOUNTS_PER_SITE);
+        const nudge = (what: string, key: string) => {
+          const asked = `${ctx.runId}|signup|${key}`;
+          if (!openWithRoom.length || toldOnce.has(asked)) return;
+          if (toldOnce.size > 5_000) toldOnce.clear();
+          toldOnce.add(asked);
+          throw new Error(
+            `${what} would start a whole extra browser, and ${openWithRoom.map(b => `browser ${b.n}`).join(', ')} ${openWithRoom.length > 1 ? 'are' : 'is'} already open with room for ${row.site} accounts (a browser holds up to ${ACCOUNTS_PER_SITE} per site). Leave browser and new_profile out and it goes in an open one. If this account truly must not share a browser with the others, call start_sign_up again the same way and it goes ahead.`,
+          );
+        };
         if (a.new_profile === true) {
+          nudge("A new agents' profile", 'new');
           // The agent's choice: a clean agents' profile with nobody's accounts in it.
           const can = profilesAvailable();
           if (!can.ok) throw new Error(`The app can't make a new agents' profile here (${can.why}). Sign up in one of the browsers there are (${browsers.map(b => `${b.n} ${b.name}`).join(', ') || 'none yet'}), or ask the person to connect another Chrome or Edge profile.`);
@@ -3123,11 +3137,14 @@ function signedInOnly(where: string, click: ToolDef['impl']): ToolDef[] {
           const found = /^\d+$/.test(text) ? browsers.find(b => b.n === Number(text)) : (browsers.find(b => b.name.toLowerCase() === low) ?? browsers.find(b => b.name.toLowerCase().includes(low)));
           if (!found) throw new Error(`There's no browser ${text}. The browsers are ${browsers.map(b => `${b.n} (${b.name})`).join(', ') || 'none yet'}; new_profile true makes a new agents' profile.`);
           if (accountsIn(row.site, found.n, row.id) >= ACCOUNTS_PER_SITE) throw new Error(`Browser ${found.n} already holds ${ACCOUNTS_PER_SITE} ${row.site} accounts, the most one browser takes. Pick another, or new_profile true for a new agents' profile.`);
+          if (found.managed && !connOf(found.n) && !holdsAccount(found.n, row.site)) nudge(`Browser ${found.n} is closed, and opening it`, String(found.n));
           n = found.n;
         } else {
           // No browser yet: the agents' first profile holds it.
           if (!paired.length && profilesAvailable().ok) paired.push(createProfile());
-          const picked = profileFor(row.site, paired.length ? paired : [1]);
+          // One that's open first: a closed one with room would start another browser.
+          const order = [...openWithRoom.map(b => b.n), ...paired.filter(p => !openWithRoom.some(b => b.n === p))];
+          const picked = profileFor(row.site, order.length ? order : [1]);
           n = picked.profile;
           if (picked.isNew) {
             // Every browser has its fill of this site: a new agents' profile takes the next.
