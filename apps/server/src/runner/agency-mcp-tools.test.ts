@@ -343,3 +343,37 @@ test('set_agent active on a new agent mid-setup starts it too, with the same war
   assert.match(r.text, /^Sales Agent: active\..*Its setup isn't finished: it still has no .*CRM \(request #502\)/);
   exec("UPDATE requests SET status = 'rejected' WHERE id = 502");
 });
+
+test('list_requests pages, searches and opens one in full, so a big backlog never gets cut', async () => {
+  exec('DELETE FROM requests');
+  for (let i = 1; i <= 60; i++) exec("INSERT INTO requests (id, agent_id, what, why, created_at, status) VALUES (?, 'sales', ?, ?, 0, 'open')", 2000 + i, `Connect tool ${i}`, 'x'.repeat(2000));
+  exec("INSERT INTO requests (id, agent_id, what, why, created_at, status) VALUES (2100, 'sales', 'Sign in to Apollo (browser 8)', 'leads', 0, 'open')");
+  exec("INSERT INTO requests (id, agent_id, what, why, created_at, status) VALUES (2101, 'sales', 'Sign in to Apollo (browser 2)', 'old', 0, 'done')");
+  exec("INSERT INTO request_messages (request_id, from_who, text, at) VALUES (2100, 'engineer', 'Open browser 8 and sign in.', 0)");
+
+  const first = JSON.parse((await call(owner, 'list_requests')).text);
+  assert.equal(first.total, 61);
+  assert.equal(first.items.length, 25);
+  assert.equal(first.next_offset, 25);
+  assert.equal(first.items[0].id, 2100, 'newest first');
+  assert.equal(first.items[0].why, undefined, 'one short entry each');
+  assert.match(first.items[0].last, /Open browser 8/);
+  const last = JSON.parse((await call(owner, 'list_requests', { offset: 50 })).text);
+  assert.equal(last.items.length, 11);
+  assert.equal(last.next_offset, null);
+
+  const found = JSON.parse((await call(owner, 'list_requests', { search: 'apollo' })).text);
+  assert.deepEqual(found.items.map((r: { id: number }) => r.id), [2100], 'open only by default');
+  const both = JSON.parse((await call(owner, 'list_requests', { search: 'Apollo', include_closed: true })).text);
+  assert.deepEqual(both.items.map((r: { id: number }) => r.id), [2101, 2100]);
+  assert.equal(JSON.parse((await call(owner, 'list_requests', { search: '#2005' })).text).items[0].id, 2005);
+  assert.equal((await call(owner, 'list_requests', { search: '100%_' })).text, 'No requests match.');
+
+  const full = JSON.parse((await call(owner, 'list_requests', { request_id: 2101 })).text);
+  assert.equal(full.status, 'done', 'closed ones open by number too');
+  assert.equal(full.why, 'old');
+  assert.deepEqual(JSON.parse((await call(owner, 'list_requests', { request_id: 2100 })).text).conversation, ['Agency Engineer: Open browser 8 and sign in.']);
+  assert.equal((await call(owner, 'list_requests', { request_id: 9999 })).text, 'No request #9999.');
+  exec('DELETE FROM requests');
+  exec('DELETE FROM request_messages');
+});

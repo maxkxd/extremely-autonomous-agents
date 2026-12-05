@@ -74,7 +74,7 @@ export async function sendToIde(requestId: number, ide: Ide): Promise<{ opened: 
   if (ide === 'claude-desktop') {
     // Claude Desktop's own link opens a new chat with this typed in, for the person to send.
     const agent = await loadAgent(r.agent_id);
-    const prompt = `Work on request #${r.id} in my agency (Extremely Autonomous Agents), from ${agent?.name ?? r.agent_id}: ${r.what}\n\nWhy: ${r.why}${r.expected_effect ? `\n\nWhat changes once it's done: ${r.expected_effect}` : ''}\n\nUse the Extremely Autonomous Agents connector: list_requests shows this request and its conversation with the Agency Engineer, and answer_request closes it when it's done (say what you did). Keys and sign-ins go in the app's Settings > Connectors, never in this chat.`.slice(0, 12_000);
+    const prompt = `Work on request #${r.id} in my agency (Extremely Autonomous Agents), from ${agent?.name ?? r.agent_id}: ${r.what}\n\nWhy: ${r.why}${r.expected_effect ? `\n\nWhat changes once it's done: ${r.expected_effect}` : ''}\n\nUse the Extremely Autonomous Agents connector: list_requests with request_id ${r.id} shows this request and its conversation with the Agency Engineer, and answer_request closes it when it's done (say what you did). Keys and sign-ins go in the app's Settings > Connectors, never in this chat.`.slice(0, 12_000);
     openWithSystem(`claude://claude.ai/new?q=${encodeURIComponent(prompt)}`);
     return { opened: true, folder: '', prompt, ide: which.name };
   }

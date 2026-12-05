@@ -17,9 +17,9 @@ const HOW_MORE: Record<string, string> = {
   read_agent: 'ask for one section (section: charter | tools | kpi | runs | memory), a Charter heading (heading), or the next window (offset)',
   agent_activity: 'pass a smaller limit, include_tools: false, or until (older posts)',
   list_approvals: 'pass a smaller limit, the next offset, or filter by agent_id / tool / account; detail: false keeps it to one line each',
-  list_requests: 'filter by agent_id or pass a smaller limit',
+  list_requests: 'pass the next offset or a smaller limit, search for it, filter by agent_id, or ask for one by request_id',
   agency_today: 'pass a later since',
-  list_queue: 'filter by agent_id, tool or account',
+  list_queue: 'pass the next offset or a smaller limit, or filter by agent_id, tool or account',
 };
 export function capResult(tool: string, text: string): string {
   if (UNCAPPED.has(tool) || text.length <= MAX_RESULT_CHARS) return text;

@@ -2,13 +2,37 @@
   {
     "name": "list_requests",
     "title": "List requests",
-    "description": "Requests agents filed for things they can't do themselves: what they need, why, where each stands, and the conversation with the Agency Engineer.",
+    "description": "Requests agents filed for things they can't do themselves, newest first, 25 at a time: one short entry each (who, what it needs, where it stands, the last message). request_id for one in full, with why, evidence and the whole conversation with the Agency Engineer; detail: true for that on every one listed. Find one by search (words in what it needs or why, or its number) or agent_id; total and next_offset say what's left.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "request_id": {
+          "type": "number",
+          "description": "Optional: this one request, in full (open or closed)"
+        },
+        "search": {
+          "type": "string",
+          "description": "Optional: only ones whose need or reason contains this text (case ignored), or its number, e.g. \"Apollo\""
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Optional: only this agent's"
+        },
         "include_closed": {
           "type": "boolean",
           "description": "Closed ones too (default: open only)"
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "Why, evidence and the whole conversation for each, not one short entry"
+        },
+        "offset": {
+          "type": "number",
+          "description": "Optional: skip this many"
+        },
+        "limit": {
+          "type": "number",
+          "description": "Optional: at most this many (default 25)"
         }
       },
       "required": []
@@ -1631,7 +1655,7 @@
   {
     "name": "list_queue",
     "title": "Approved actions waiting to run",
-    "description": "Approved actions that haven't run yet: when each runs, and why it waits (a pace, a schedule, or held after a failure - with the error). Also every pace set on a tool, every hold, and how many ran per account in the last hour and day. Filter by agent_id, tool or account.",
+    "description": "Approved actions that haven't run yet: when each runs, and why it waits (a pace, a schedule, or held after a failure - with the error), 25 at a time (total and next_offset say what's left). Also every pace set on a tool, every hold, and how many ran per account in the last hour and day. Filter by agent_id, tool or account.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1646,6 +1670,14 @@
         "account": {
           "type": "string",
           "description": "Optional: only this account or sender"
+        },
+        "offset": {
+          "type": "number",
+          "description": "Optional: skip this many waiting actions"
+        },
+        "limit": {
+          "type": "number",
+          "description": "Optional: at most this many (default 25)"
         }
       },
       "required": []

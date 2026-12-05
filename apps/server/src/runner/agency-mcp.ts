@@ -258,29 +258,70 @@ const TOOLS: Tool[] = [
   // --- Requests ---
   {
     name: 'list_requests',
-    description: "Requests agents filed for things they can't do themselves: what they need, why, where each stands, and the conversation with the Agency Engineer.",
-    schema: obj({ include_closed: { type: 'boolean', description: 'Closed ones too (default: open only)' } }),
+    description:
+      "Requests agents filed for things they can't do themselves, newest first, 25 at a time: one short entry each (who, what it needs, where it stands, the last message). request_id for one in full, with why, evidence and the whole conversation with the Agency Engineer; detail: true for that on every one listed. Find one by search (words in what it needs or why, or its number) or agent_id; total and next_offset say what's left.",
+    schema: obj({
+      request_id: num('Optional: this one request, in full (open or closed)'),
+      search: str('Optional: only ones whose need or reason contains this text (case ignored), or its number, e.g. "Apollo"'),
+      agent_id: str("Optional: only this agent's"),
+      include_closed: { type: 'boolean', description: 'Closed ones too (default: open only)' },
+      detail: { type: 'boolean', description: 'Why, evidence and the whole conversation for each, not one short entry' },
+      offset: num('Optional: skip this many'),
+      limit: num('Optional: at most this many (default 25)'),
+    }),
     run: async a => {
-      const rows = all<{ id: number; agent_id: string; what: string; why: string; evidence: string | null; status: string; stage: string | null; answer: string | null }>(
-        `SELECT * FROM requests ${a.include_closed ? '' : "WHERE status = 'open'"} ORDER BY id`,
-      );
-      if (!rows.length) return 'No requests.';
-      const out = [];
-      for (const r of rows) {
-        const thread = all<{ from_who: string; text: string }>('SELECT from_who, text FROM request_messages WHERE request_id = ? ORDER BY id', r.id);
-        out.push({
-          id: r.id,
-          from: `${(await readMeta(r.agent_id))?.name ?? r.agent_id} (${r.agent_id})`,
-          status: r.status,
-          stage: r.stage,
-          needs: r.what,
-          why: r.why,
-          evidence: r.evidence,
-          answer: r.answer,
-          conversation: thread.map(m => `${m.from_who === 'you' ? 'Person' : 'Agency Engineer'}: ${m.text}`),
-        });
+      type Row = { id: number; agent_id: string; what: string; why: string; evidence: string | null; status: string; stage: string | null; answer: string | null };
+      const single = a.request_id !== undefined && a.request_id !== null && a.request_id !== '';
+      const where: string[] = [];
+      const args: (string | number)[] = [];
+      if (single) {
+        where.push('id = ?');
+        args.push(Number(a.request_id));
+      } else {
+        if (!a.include_closed) where.push("status = 'open'");
+        if (a.agent_id) {
+          where.push('agent_id = ?');
+          args.push(String(a.agent_id));
+        }
+        const q = lc(a.search);
+        if (q) {
+          const n = /^#?\d+$/.test(q) ? Number(q.replace('#', '')) : null;
+          const like = `%${q.replace(/[\\%_]/g, m => `\\${m}`)}%`;
+          where.push(`(LOWER(what) LIKE ? ESCAPE '\\' OR LOWER(why) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(setup_name, '')) LIKE ? ESCAPE '\\'${n !== null ? ' OR id = ?' : ''})`);
+          args.push(like, like, like);
+          if (n !== null) args.push(n);
+        }
       }
-      return json(out);
+      const rows = all<Row>(`SELECT * FROM requests ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC`, ...args);
+      if (!rows.length) return single ? `No request #${a.request_id}.` : a.search || a.agent_id ? 'No requests match.' : 'No requests.';
+      const { offset, limit } = page(a);
+      const shown = single ? rows : rows.slice(offset, offset + limit);
+      const full = single || !!a.detail;
+      const short = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
+      const names = new Map<string, string>();
+      const items = [];
+      for (const r of shown) {
+        const thread = all<{ from_who: string; text: string }>('SELECT from_who, text FROM request_messages WHERE request_id = ? ORDER BY id', r.id);
+        const said = (m: { from_who: string; text: string }) => `${m.from_who === 'you' ? 'Person' : 'Agency Engineer'}: ${m.text}`;
+        const from = `${await nameOf(r.agent_id, names)} (${r.agent_id})`;
+        const last = thread.at(-1);
+        items.push(
+          full
+            ? { id: r.id, from, status: r.status, stage: r.stage, needs: r.what, why: r.why, evidence: r.evidence, answer: r.answer, conversation: thread.map(said) }
+            : {
+                id: r.id,
+                from,
+                status: r.status,
+                stage: r.stage,
+                needs: short(r.what, 300),
+                ...(r.answer ? { answer: short(r.answer, 200) } : {}),
+                messages: thread.length,
+                ...(last ? { last: short(said(last), 300) } : {}),
+              },
+        );
+      }
+      if (single) return json(items[0]);
+      return json({ total: rows.length, next_offset: offset + shown.length < rows.length ? offset + shown.length : null, items });
     },
   },
   {
@@ -1043,16 +1084,24 @@ ${asked.map(w => `- ${w}`).join('\n')}` : 'Everything it uses exists already.',
   {
     name: 'list_queue',
     description:
-      "Approved actions that haven't run yet: when each runs, and why it waits (a pace, a schedule, or held after a failure - with the error). Also every pace set on a tool, every hold, and how many ran per account in the last hour and day. Filter by agent_id, tool or account.",
-    schema: obj({ agent_id: str('Optional: only this agent'), tool: str('Optional: only this tool'), account: str('Optional: only this account or sender') }),
+      "Approved actions that haven't run yet: when each runs, and why it waits (a pace, a schedule, or held after a failure - with the error), 25 at a time (total and next_offset say what's left). Also every pace set on a tool, every hold, and how many ran per account in the last hour and day. Filter by agent_id, tool or account.",
+    schema: obj({
+      agent_id: str('Optional: only this agent'),
+      tool: str('Optional: only this tool'),
+      account: str('Optional: only this account or sender'),
+      offset: num('Optional: skip this many waiting actions'),
+      limit: num('Optional: at most this many (default 25)'),
+    }),
     run: async a => {
       const now = Date.now();
       const account = lc(a.account);
       const names = new Map<string, string>();
       const keep = (r: { agent_id: string; tool: string }) => (!a.agent_id || r.agent_id === a.agent_id) && (!a.tool || r.tool === a.tool);
       const waiting = scheduledRows().filter(r => keep(r) && (!account || r.account === account || senderOf(JSON.parse(r.args)) === account));
+      const { offset, limit } = page(a);
+      const shown = waiting.slice(offset, offset + limit);
       const items = [];
-      for (const r of waiting.slice(0, 100)) {
+      for (const r of shown) {
         const args = JSON.parse(r.args) as Record<string, unknown>;
         const line = approvalLine({ id: r.id, agent_id: r.agent_id, tool: r.tool, args: r.args, expires_at: r.due_at ?? now }, await nameOf(r.agent_id, names));
         items.push({
@@ -1084,7 +1133,7 @@ ${asked.map(w => `- ${w}`).join('\n')}` : 'Everything it uses exists already.',
       )
         .filter(s => keep(s) && (!account || s.account === account))
         .map(s => ({ agent: s.agent_id, tool: s.tool, account: s.account || '(its one account)', last_hour: s.hour, last_day: s.day, failed: s.failed || undefined }));
-      return json({ waiting: waiting.length, items, more: waiting.length > 100 ? waiting.length - 100 : undefined, paces, ran_lately: ran });
+      return json({ waiting: waiting.length, next_offset: offset + shown.length < waiting.length ? offset + shown.length : null, items, paces, ran_lately: ran });
     },
   },
   {
