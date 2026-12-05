@@ -134,6 +134,32 @@ test("a draft nobody will connect - its request closed, nothing connected - is m
   await discardDraft('zz-asked-later');
 });
 
+test("a draft the person made from their AI assistant shows in Settings and isn't cleared as an orphan, with no request waiting on it", async () => {
+  const { resetDbForTests } = await import('../runner/db.js');
+  const { discardDraft, listIntegrations, loadIntegrations, orphanedDrafts, writeDraftIntegration } = await import('./index.js');
+  resetDbForTests();
+  await loadIntegrations();
+  const def = (id: string) => `kind: mcp
+id: ${id}
+name: ${id}
+what: x
+url: https://mcp.example.com/mcp
+auth: { type: mcp_oauth }
+`;
+  await writeDraftIntegration(def('zz-mine'), 'fleet', undefined, true);
+  await writeDraftIntegration(def('zz-engineers'), 'fleet');
+  const list = await listIntegrations();
+  assert.equal(list.find(i => i.id === 'zz-mine')?.unused, false);
+  assert.equal(list.find(i => i.id === 'zz-engineers')?.unused, true);
+  assert.ok(!orphanedDrafts().includes('zz-mine'));
+  assert.ok(orphanedDrafts().includes('zz-engineers'));
+  // Redrafted by the Agency Engineer later: still the person's.
+  await writeDraftIntegration(def('zz-mine'), 'fleet');
+  assert.equal((await listIntegrations()).find(i => i.id === 'zz-mine')?.unused, false);
+  await discardDraft('zz-mine');
+  await discardDraft('zz-engineers');
+});
+
 test('orphaned drafts: drafts left behind with no open request and no pending approval are found and discarded', async () => {
   const { resetDbForTests, run } = await import('../runner/db.js');
   const { discardDraft, discardOrphanedDrafts, loadIntegrations, orphanedDrafts, writeDraftIntegration } = await import('./index.js');

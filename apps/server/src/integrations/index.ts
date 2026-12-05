@@ -54,6 +54,9 @@ type State = {
   liveHash?: string; // while it's redrafted: the live plugin code's approved hash
   disconnectedAt?: number; // a person disconnected it after it had worked (maybe by mistake)
   repair?: { at: number; message: string }; // it failed and the Agency Engineer is on it
+  // Drafted for the person (from their AI assistant, writeDraftIntegration asPerson):
+  // they mean to connect it, so Settings shows it with no request waiting on it.
+  forPerson?: boolean;
 };
 const STATE_KEY = 'integrations';
 // Read once and kept: it holds every connection's tool list (an MCP server's can be
@@ -868,12 +871,13 @@ export async function listIntegrations() {
     draft: !!st[integration.id]?.draft,
     approvalId: waiting.get(integration.id) ?? null,
     // A draft nobody will connect: its request is closed (or it had none), nothing
-    // connected, no go-live waiting. Hidden in Settings - it was clutter.
+    // connected, no go-live waiting, not drafted for the person. Hidden in Settings - it was clutter.
     unused:
       !!st[integration.id]?.draft &&
       !isConnected(integration.id) &&
       !waiting.has(integration.id) &&
       !waitedOn.has(integration.id) &&
+      !st[integration.id]?.forPerson &&
       !(st[integration.id]?.request && openRequests.has(st[integration.id]!.request!)),
     by: st[integration.id]?.by ?? null,
     test: st[integration.id]?.test ?? null,
@@ -1067,6 +1071,7 @@ export async function writeDraftIntegration(definition: string, by: string, requ
     draft: true,
     by,
     request: request ?? prev?.request,
+    forPerson: asPerson || prev?.forPerson || undefined,
     codeHash: undefined,
     published: prev?.published || wasLiveNow,
     liveHash: wasLiveNow ? prev?.codeHash : prev?.liveHash,
@@ -1122,6 +1127,7 @@ export function orphanedDrafts(): string[] {
     if (!s?.draft) continue;
     if (pendingApprovals.has(id)) continue;
     if (waitedOn.has(id)) continue;
+    if (s.forPerson) continue; // the person's own, from their AI assistant: theirs to discard
     if (s.request && openRequests.has(s.request)) continue;
     orphaned.push(id);
   }
