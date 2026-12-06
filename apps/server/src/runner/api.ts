@@ -25,7 +25,7 @@ import { answerRemoteMcp, remoteMcpUrl, takeRemoteMcp } from './remote-mcp.js';
 import type { Rpc } from './mcp.js';
 import { pluginsAllowed } from '../integrations/plugins.js';
 import { decideApproval, pendingApprovals, recentlyWithdrawn, runApprovedNow, scheduledApprovals } from './approvals.js';
-import { accountAskAnswered, agentTabCount, closeAgentTabs, doneWithKeptPage, hasKeptPage, keptCaptcha, onPersonDone, profileRequestClosed, releaseKeptFor, showKeptPage } from './browser.js';
+import { accountAskAnswered, agentTabCount, closeAgentTabs, doneWithKeptPage, handBackKeptFor, hasKeptPage, keptCaptcha, onPersonDone, profileRequestClosed, releaseKeptFor, showKeptPage } from './browser.js';
 import { isAccountAsk } from './accounts.js';
 import { listBrowsers, openConnectPage, pairCode, removeBrowser, renameBrowser, storeLinks } from './browser-link.js';
 import { createProfile, openProfile, profilesAvailable } from './agent-profiles.js';
@@ -190,6 +190,9 @@ export async function answerRequest(id: number, status: 'done' | 'rejected', ans
     id,
   ).changes;
   if (!changed) return false;
+  // Done: the page kept for it goes back to its agent (what the person did there is what
+  // it carries on from); anything left - turned down, accounts' pages - is let go of.
+  const tab = status === 'done' ? await handBackKeptFor(id).catch(e => (console.error(`Giving back the page kept for request #${id}:`, e), '')) : '';
   void releaseKeptFor(id).catch(e => console.error(`Closing the page kept for request #${id}:`, e));
   profileRequestClosed(id);
   // Its agent hears now, as when the Agency Engineer settles one - not at its next
@@ -201,7 +204,7 @@ export async function answerRequest(id: number, status: 'done' | 'rejected', ans
   if (isAccountAsk(id)) await accountAskAnswered(id, status, (agent, trigger, task) => book(agent, trigger as 'request done', task));
   else if (asker && asker !== FLEET_ENGINEER) {
     const note = answer?.trim() ? `: "${answer.trim()}"` : '';
-    book(asker, 'request done', status === 'done' ? `A person marked your request #${id} done${note}` : `A person turned down your request #${id}${note}`);
+    book(asker, 'request done', status === 'done' ? `A person marked your request #${id} done${note}.${tab}` : `A person turned down your request #${id}${note}`);
   }
   if (status === 'rejected') {
     turnedDown(id, answer);

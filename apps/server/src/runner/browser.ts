@@ -12,7 +12,7 @@ import type { ToolImage } from './providers.js';
 import { fileRequest, inWorkspace, onApprovalSettled, onRunEnd, registerTools, tooManyWaiting, type RunCtx, type ToolDef } from './tools.js';
 import { readable } from './web.js';
 import { all, one, run as exec } from './db.js';
-import { setKeptPageCheck } from './kept-pages.js';
+import { setKeptHandBack, setKeptPageCheck } from './kept-pages.js';
 import { ACCOUNTS_PER_SITE, accountsIn, holdsAccount, listPasswords, noPasswordWords, passwordRow, profileFor, readPassword, siteOf } from './passwords.js';
 import { hasPassword, howToSignIn, parseSignIn, signInOf, signInWords } from './signin.js';
 import {
@@ -714,12 +714,18 @@ const inPersonsHands = (w: Waiting) => {
 export const keptForClosed = (waits: { id: string; request?: number }[], open: (request: number) => boolean) =>
   waits.filter(w => w.request != null && !open(w.request)).map(w => w.id);
 const requestOpen = (request: number) => !!one("SELECT 1 FROM requests WHERE id = ? AND status = 'open'", request);
+const requestDone = (request: number) => !!one("SELECT 1 FROM requests WHERE id = ? AND status = 'done'", request);
 
+export const __checkWaitingForTest = () => checkWaiting();
 const checkWaiting = async () => {
   const now = Date.now();
   await expireKeptOpen(now);
   const settled = keptForClosed([...kept.values()].map(k => ({ id: k.id, request: k.request })), requestOpen);
-  if (settled.length) await letGoOfKept(settled);
+  // Closed as done: the page goes back to its agent (handBackKeptFor); turned down, or
+  // an accounts' page, it's let go of.
+  for (const r of new Set(settled.map(id => kept.get(id)?.request))) if (r != null && requestDone(r)) await handBackKeptFor(r);
+  const left = settled.filter(id => kept.has(id));
+  if (left.length) await letGoOfKept(left);
   const free = [...waitingPages.entries()].filter(([, w]) => !inPersonsHands(w));
   await letGoOf(pagesToLetGo(free.map(([id, w]) => ({ id, since: w.since })), id => pendingFor(id) || !!waitingPages.get(id)?.resume, now));
   await letGoOfKept(
@@ -1099,16 +1105,7 @@ export async function doneWithKeptPage(request: number, url?: string): Promise<b
   // Its Done pressed twice: already back with the agent.
   if (marked && !pages.some(x => x.id === marked)) return pages.length > 0 || isAccountAsk(request);
   const now = Date.now();
-  const giveBack = async (k: Kept) => {
-    kept.delete(k.id);
-    for (const o of k.openers) await o.close().catch(() => {});
-    const conn = connOf(k.browser);
-    if (conn && k.agent) {
-      await conn.send('EAA.groupTab', { targetId: k.targetId, key: `back:${k.agent.id}`, title: k.agent.name, collapsed: true }).catch(e => console.error(`[browser] Giving request #${request}'s tab back to ${k.agent!.name} failed:`, (e as Error).message));
-      keptOpen.set(k.targetId, { targetId: k.targetId, browser: k.browser, agentId: k.agent.id, agentName: k.agent.name, runId: k.runId, reason: `The person finished request #${request} on this page`, since: now, until: now + KEEP_OPEN_MS });
-    }
-    if (k.account) personFinished(k.account, now);
-  };
+  const giveBack = (k: Kept) => giveBackKept(k, request, now);
   if (pages.some(x => x.account)) {
     for (const k of marked ? pages.filter(x => x.id === marked) : pages) await giveBack(k);
     saveKept();
@@ -1128,6 +1125,43 @@ export async function doneWithKeptPage(request: number, url?: string): Promise<b
   );
   return true;
 }
+
+// A kept page back with its agent: off "Waiting on you", into the agent's own collapsed
+// group, open for a day (as keep_open). False when its browser is offline or it has no
+// agent - then it's only let go of.
+async function giveBackKept(k: Kept, request: number, now: number): Promise<boolean> {
+  kept.delete(k.id);
+  for (const o of k.openers) await o.close().catch(() => {});
+  const conn = connOf(k.browser);
+  let back = false;
+  if (conn && k.agent) {
+    await conn.send('EAA.groupTab', { targetId: k.targetId, key: `back:${k.agent.id}`, title: k.agent.name, collapsed: true }).catch(e => console.error(`[browser] Giving request #${request}'s tab back to ${k.agent!.name} failed:`, (e as Error).message));
+    keptOpen.set(k.targetId, { targetId: k.targetId, browser: k.browser, agentId: k.agent.id, agentName: k.agent.name, runId: k.runId, reason: `The person finished request #${request} on this page`, since: now, until: now + KEEP_OPEN_MS });
+    back = true;
+  }
+  if (k.account) personFinished(k.account, now);
+  return back;
+}
+
+// A request closed as done without its Done button: the person said "done" on the card
+// and the Agency Engineer closed it, or a person marked it done. What they did on the
+// page (a puzzle solved, a form one click from sent) is still what the agent carries on
+// from, so the page goes back to the agent as Done gives it - closing it threw that away
+// and the agent started over, CAPTCHA and all. Accounts' pages are left to their own
+// ask (accountAskAnswered). Returns the line for the agent, '' when nothing went back.
+export async function handBackKeptFor(request: number): Promise<string> {
+  const pages = [...kept.values()].filter(k => k.request === request && !k.account);
+  if (!pages.length) return '';
+  const now = Date.now();
+  const back: Kept[] = [];
+  for (const k of pages) if (await giveBackKept(k, request, now)) back.push(k);
+  saveKept();
+  const yours = back.filter(k => !k.google);
+  return yours.length
+    ? ` The page kept for it is still open for you, as the person left it: signed_in_browser.tabs list, then switch to it (${yours.map(k => k.url).join(', ')}) and carry on from where it is now - don't open it fresh.`
+    : '';
+}
+setKeptHandBack(handBackKeptFor);
 
 // A request answered (done, or turned down): the page kept for it is no longer needed.
 export async function releaseKeptFor(request: number) {

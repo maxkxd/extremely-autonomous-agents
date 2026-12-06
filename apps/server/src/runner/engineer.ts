@@ -26,6 +26,7 @@ import {
 import { checkPlugin, pluginsAllowed, writePlugin } from '../integrations/plugins.js';
 import { addPending, dropPending, startPrograms, installProgram, listPrograms, npmRelease, pendingInstalls, parseReleaseUrl, pypiRelease, releaseChecksum, verifyPrograms, type InstallSpec, type PendingInstall } from '../integrations/programs.js';
 import { checkEvent } from './events.js';
+import { handBackKept } from './kept-pages.js';
 import { hooksBase } from './hooks.js';
 import { reviewPlugin } from '../integrations/review.js';
 import { defaultModels } from './defaults.js';
@@ -855,10 +856,13 @@ const TOOLS: ToolDef[] = [
       const answer = String(a.answer);
       exec("UPDATE requests SET status = 'done', answer = ?, answered_at = ?, stage = NULL WHERE id = ?", answer, Date.now(), r.id);
       postToRequest(r.id, 'engineer', answer);
+      // A page kept for the person (a CAPTCHA they solved, a post one click from sent) goes
+      // back to the agent as their Done would give it, not closed under it.
+      const tab = await handBackKept(r.id).catch(e => (console.error(`Giving back the page kept for request #${r.id}:`, e), ''));
       // Woken with it: an answer that unblocks it (the playbook's real path) waited a day
       // for its next scheduled run.
       const asker = one<{ agent_id: string }>('SELECT agent_id FROM requests WHERE id = ?', r.id)?.agent_id;
-      if (asker && asker !== FLEET_ENGINEER) ctx.wake(asker, 'request done', `Request #${r.id} is answered: ${answer}`);
+      if (asker && asker !== FLEET_ENGINEER) ctx.wake(asker, 'request done', `Request #${r.id} is answered: ${answer}${tab}`);
       return `Closed #${r.id}.`;
     },
   },

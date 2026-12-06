@@ -5,7 +5,9 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _testing as profilesTesting, adoptProfileFolders, PROFILES_DIR } from './agent-profiles.js';
+import { handBackKept } from './kept-pages.js';
 import {
+  __checkWaitingForTest,
   __leaveAloneForTest,
   __setBrowserConnForTest,
   __setWaitForTest,
@@ -631,6 +633,57 @@ test('Done on a kept page: the request is answered and the tab stays open, back 
   assert.ok(b.tabs.has(tab), 'still open after the next run ends too');
   assert.equal(await doneWithKeptPage(r.id), false, 'a second Done finds nothing kept');
   await __setBrowserConnForTest(32, null);
+});
+
+test('the person says "done" on the card instead of pressing Done: the Agency Engineer closing it gives the tab back, not closes it', async () => {
+  const b = new FakeBrowser();
+  await __setBrowserConnForTest(33, b, 'Edge');
+  const a = agent('zz-ext-said', 'Launch Producer');
+  const c = ctx('r-said', a);
+  b.next = { captcha: true };
+  await call('open', { url: 'https://forum.example/submit', browser: 33 }, c);
+  const tab = [...b.tabs.keys()].at(-1)!;
+  await call('show_person', { what: 'Pass the CAPTCHA to post', browser: 33 }, c);
+  const r = lastRequest();
+  await runEnded('r-said');
+  // engineer.close_request, after the person wrote "finished the captcha".
+  exec("UPDATE requests SET status = 'done', answer = 'They passed it' WHERE id = ?", r.id);
+  const said = await handBackKept(r.id);
+  assert.match(said, /still open for you.*signed_in_browser\.tabs list.*forum\.example\/submit.*don't open it fresh/);
+  assert.ok(b.tabs.has(tab), 'the tab is not closed');
+  assert.deepEqual(b.tabs.get(tab)!.group, { key: 'back:zz-ext-said', title: 'Launch Producer', collapsed: true });
+  assert.equal(hasKeptPage(r.id), false);
+  // The sweep after it leaves the tab alone.
+  await __checkWaitingForTest();
+  assert.ok(b.tabs.has(tab), 'still open after the sweep');
+  const listed = await call('tabs', { action: 'list', browser: 33 }, ctx('r-said-2', a));
+  assert.match(listed, /forum\.example\/submit/);
+  await runEnded('r-said-2');
+  assert.equal(await handBackKept(r.id), '', 'nothing left to give back');
+  await __setBrowserConnForTest(33, null);
+});
+
+test('a request closed some other way: done gives its kept tab back, turned down closes it', async () => {
+  const b = new FakeBrowser();
+  await __setBrowserConnForTest(34, b, 'Edge');
+  const a = agent('zz-ext-sweep', 'Launch Producer');
+  const keep = async (run: string, url: string) => {
+    await call('open', { url, browser: 34 }, ctx(run, a));
+    const tab = [...b.tabs.keys()].at(-1)!;
+    await call('show_person', { what: `Finish ${url}`, browser: 34 }, ctx(run, a));
+    await runEnded(run);
+    return { tab, id: lastRequest().id };
+  };
+  const yes = await keep('r-sweep-1', 'https://one.example/form');
+  const no = await keep('r-sweep-2', 'https://two.example/form');
+  exec("UPDATE requests SET status = 'done' WHERE id = ?", yes.id);
+  exec("UPDATE requests SET status = 'rejected' WHERE id = ?", no.id);
+  await __checkWaitingForTest();
+  assert.ok(b.tabs.has(yes.tab), 'done: back with the agent');
+  assert.equal(b.tabs.get(yes.tab)!.group?.key, 'back:zz-ext-sweep');
+  assert.equal(b.tabs.has(no.tab), false, 'turned down: closed');
+  assert.equal(hasKeptPage(yes.id) || hasKeptPage(no.id), false);
+  await __setBrowserConnForTest(34, null);
 });
 
 // --- Accounts' pages (accounts.ts): one request for a whole batch ----------------------
